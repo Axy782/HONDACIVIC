@@ -13,7 +13,7 @@ import java.net.Socket;
 // El celular abre http://IP:8080 , elige archivos y se suben a la carpeta "Descarga".
 public class ServidorWifi {
 
-    public interface Callback { void archivoRecibido(String nombre); java.io.File carpetaDestino(String nombre); }
+    public interface Callback { void archivoRecibido(String nombre); java.io.File carpetaDestino(String nombre); java.io.File carpetaElegida(String nombreCarpeta); }
     // Control remoto desde el celular (pagina + API JSON + caratula)
     public interface Control { String api(String ruta); byte[] caratula(); String paginaControl(); }
     private volatile Control control;
@@ -76,12 +76,21 @@ public class ServidorWifi {
             if (metodo.equals("POST") && ruta.startsWith("/subir")) {
                 String nombre = "cancion.mp3";
                 int q = ruta.indexOf("nombre=");
-                if (q >= 0) { nombre = urldecode(ruta.substring(q + 7)); }
+                if (q >= 0) { int fq = ruta.indexOf('&', q); nombre = urldecode(fq > 0 ? ruta.substring(q + 7, fq) : ruta.substring(q + 7)); }
+                // carpeta elegida en el celular (opcional): si viene, la musica va ahi en vez de Descarga
+                String carpetaPedida = null;
+                int qc = ruta.indexOf("carpeta=");
+                if (qc >= 0) { int fc = ruta.indexOf('&', qc); carpetaPedida = urldecode(fc > 0 ? ruta.substring(qc + 8, fc) : ruta.substring(qc + 8)).trim(); if (carpetaPedida.length() == 0) carpetaPedida = null; }
                 nombre = limpiarNombreArchivo(nombre);
                 boolean ok = false;
                 String err = "";
                 try {
-                    File dir = (cb != null) ? cb.carpetaDestino(nombre) : null;   // carpeta según tipo (Videos o Descarga), fresca
+                    File dir = null;
+                    String ext = nombre.toLowerCase(java.util.Locale.US);
+                    boolean esMusica = ext.endsWith(".mp3") || ext.endsWith(".m4a") || ext.endsWith(".aac") || ext.endsWith(".ogg")
+                        || ext.endsWith(".wav") || ext.endsWith(".flac") || ext.endsWith(".wma") || ext.endsWith(".opus") || ext.endsWith(".amr");
+                    if (cb != null && carpetaPedida != null && esMusica) dir = cb.carpetaElegida(carpetaPedida);   // carpeta que escogio/creo el usuario (solo canciones)
+                    if (dir == null && cb != null) dir = cb.carpetaDestino(nombre);   // carpeta según tipo (Videos o Descarga), fresca
                     if (dir != null && !dir.exists()) dir.mkdirs();
                     if (dir == null) { responder(out, "500 Error", "text/plain; charset=utf-8", "No hay memoria USB detectada"); out.flush(); s.close(); return; }
                     File dest = new File(dir, nombre);
@@ -193,32 +202,49 @@ public class ServidorWifi {
 
     private String paginaHtml() {
         return "<!DOCTYPE html><html lang='es'><head><meta charset='utf-8'>"
-            + "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no'>"
             + "<title>Enviar al radio</title><style>"
             + "*{box-sizing:border-box;font-family:Arial,Helvetica,sans-serif}"
-            + "body{margin:0;background:#0d0d12;color:#f4f4f8;padding:22px}"
-            + "h1{font-size:22px;margin:0 0 4px}p{color:#9a9aa8;margin:0 0 18px;font-size:14px}"
+            + "html,body{touch-action:pan-y}body{margin:0;background:#0d0d12;color:#f4f4f8;padding:22px}"
+            + "h1{font-size:22px;margin:0 0 4px}p{color:#9a9aa8;margin:0 0 14px;font-size:14px}"
             + ".btn{display:block;width:100%;background:#FFB020;color:#1a1a1a;border:none;border-radius:14px;"
             + "padding:18px;font-size:18px;font-weight:800;margin:10px 0;cursor:pointer}"
             + ".card{background:#1c1c26;border-radius:14px;padding:16px;margin-top:14px}"
             + ".fila{padding:10px 0;border-bottom:1px solid #2a2a36;font-size:14px}"
             + ".ok{color:#4ecb7a}.err{color:#ff6b6b}.prog{color:#7fb0ff}"
+            + "label{display:block;color:#FFB020;font-size:13px;font-weight:bold;margin:6px 0}"
+            + "select,input[type=text]{width:100%;padding:14px;border-radius:12px;border:1px solid #2a2a36;background:#0b0b10;color:#fff;font-size:16px}"
+            + "#nueva{margin-top:8px;display:none}"
             + "</style></head><body>"
             + "<a href='/' style='color:#FFB020;text-decoration:none;font-size:15px'>&larr; Control del radio</a>"
             + "<h1 style='margin-top:12px'>Enviar al radio</h1>"
-            + "<p>Canciones (MP3) &rarr; carpeta Descarga. Videos (MP4) &rarr; carpeta Videos. APK y otros archivos &rarr; carpeta Archivos. Todo en la memoria USB.</p>"
+            + "<p>Las canciones van a Descarga, o escoge otra carpeta. Videos (MP4) &rarr; carpeta Videos. APK y otros archivos &rarr; carpeta Archivos. Todo en la memoria USB.</p>"
+            + "<div class='card'><label>CARPETA PARA LAS CANCIONES</label>"
+            + "<select id='dest'><option value=''>Descarga (por defecto)</option></select>"
+            + "<input id='nueva' type='text' placeholder='Nombre de la carpeta nueva (ej: Bachata 2026)' maxlength='60'></div>"
             + "<input id='f' type='file' accept='*/*' multiple style='display:none'>"
             + "<button class='btn' onclick=\"document.getElementById('f').click()\">+ Elegir archivos (musica, video, APK...)</button>"
             + "<div id='lista' class='card' style='display:none'></div>"
             + "<script>"
-            + "var f=document.getElementById('f'),lista=document.getElementById('lista');"
+            + "var f=document.getElementById('f'),lista=document.getElementById('lista'),dest=document.getElementById('dest'),nueva=document.getElementById('nueva');"
             + "var cola=[],subiendo=false;"
-            + "f.onchange=function(){var fs=f.files;if(!fs.length)return;lista.style.display='block';"
-            + "for(var k=0;k<fs.length;k++){var file=fs[k];var row=document.createElement('div');row.className='fila prog';row.textContent='En espera: '+file.name;lista.appendChild(row);cola.push({file:file,row:row});}"
+            + "function opt(v,t){var o=document.createElement('option');o.value=v;o.textContent=t;dest.appendChild(o);return o;}"
+            + "var xr=new XMLHttpRequest();xr.open('GET','/api/destinos');xr.onload=function(){var arr=[];try{arr=JSON.parse(xr.responseText)}catch(e){}"
+            + "var vistos={};for(var i=0;i<arr.length;i++){var n=arr[i].n;if(!n||vistos[n.toLowerCase()]||n.toLowerCase()=='descarga')continue;vistos[n.toLowerCase()]=1;opt(n,n);}"
+            + "opt('__nueva__','+ Crear carpeta nueva...');"
+            + "dest.value='';};"
+            + "xr.onerror=function(){opt('__nueva__','+ Crear carpeta nueva...');};xr.send();"
+            + "dest.onchange=function(){nueva.style.display=dest.value=='__nueva__'?'block':'none';if(dest.value=='__nueva__')nueva.focus();};"
+            + "function carpetaActual(){if(dest.value=='__nueva__'){var n=nueva.value.replace(/[\\\\\\/:*?\"<>|]/g,'').trim();return n;}return dest.value;}"
+            + "f.onchange=function(){var fs=f.files;if(!fs.length)return;"
+            + "if(dest.value=='__nueva__'&&!carpetaActual()){alert('Escribe el nombre de la carpeta nueva');f.value='';nueva.focus();return;}"
+            + "var c=carpetaActual();"
+            + "lista.style.display='block';"
+            + "for(var k=0;k<fs.length;k++){var file=fs[k];var row=document.createElement('div');row.className='fila prog';row.textContent='En espera: '+file.name+(c?' -> '+c:'');lista.appendChild(row);cola.push({file:file,row:row,carpeta:c});}"
             + "f.value='';procesar();};"
             + "function procesar(){if(subiendo||!cola.length)return;subiendo=true;var it=cola.shift();var file=it.file,row=it.row;"
             + "row.className='fila prog';row.textContent='Enviando: '+file.name+' ...';"
-            + "var xhr=new XMLHttpRequest();xhr.open('POST','/subir?nombre='+encodeURIComponent(file.name));"
+            + "var xhr=new XMLHttpRequest();xhr.open('POST','/subir?nombre='+encodeURIComponent(file.name)+(it.carpeta?'&carpeta='+encodeURIComponent(it.carpeta):''));"
             + "xhr.upload.onprogress=function(e){if(e.lengthComputable){var p=Math.round(e.loaded/e.total*100);row.textContent='Enviando: '+file.name+' '+p+'%';}};"
             + "xhr.onload=function(){if(xhr.status==200){row.className='fila ok';row.textContent=(xhr.responseText||'OK')+' - '+file.name;}else{row.className='fila err';row.textContent=(xhr.responseText||'Error')+' : '+file.name;}subiendo=false;procesar();};"
             + "xhr.onerror=function(){row.className='fila err';row.textContent='Error de conexion: '+file.name;subiendo=false;procesar();};"

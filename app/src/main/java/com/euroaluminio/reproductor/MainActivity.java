@@ -222,6 +222,26 @@ public class MainActivity extends Activity {
                     }
                     return carpetaDescarga();     // la música va a Descarga
                 }
+                // carpeta que el usuario escogio o creo desde el celular (solo para musica)
+                public java.io.File carpetaElegida(String nombreCarpeta) {
+                    try {
+                        String limpio = nombreCarpeta.replaceAll("[\\/:*?\"<>|]", "").trim();
+                        if (limpio.length() == 0 || limpio.equals(".") || limpio.equals("..")) return null;
+                        // 1) si ya existe una carpeta de musica con ese nombre, va ahi
+                        for (int k = 0; k < carpetas.size(); k++) {
+                            Carpeta cc = carpetas.get(k);
+                            if (cc == null || cc.esLista || cc.path == null || cc.name == null) continue;
+                            if (cc.name.equalsIgnoreCase(limpio)) { java.io.File f = new java.io.File(cc.path); if (f.isDirectory() && f.canWrite()) return f; }
+                        }
+                        // 2) si no, se crea nueva en la raiz de la memoria USB (al lado de Descarga)
+                        java.io.File base = null;
+                        try { java.io.File d = carpetaDescarga(); if (d != null) base = d.getParentFile(); } catch (Throwable e) {}
+                        if (base == null) return null;
+                        java.io.File f = new java.io.File(base, limpio);
+                        if (!f.exists()) f.mkdirs();
+                        return (f.isDirectory() && f.canWrite()) ? f : null;
+                    } catch (Throwable e) { return null; }
+                }
                 public void archivoRecibido(String nombre) {
                     final String nom = (nombre == null) ? "" : nombre;
                     String ln = nom.toLowerCase(java.util.Locale.US);
