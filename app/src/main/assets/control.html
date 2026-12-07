@@ -14,6 +14,11 @@
 </script>
 <style>
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{max-width:100%;overflow-x:hidden}
+.wrap,.lista,.sub,.item,.hoja,#cajaE{min-width:0;max-width:100%}
+.sub .es,.hoja p,#h3lista div{overflow-wrap:anywhere;word-break:break-word}
+.sub .nm{max-width:100%}
+#cajaE select{max-width:100%;text-overflow:ellipsis}
 html{touch-action:pan-y;-webkit-text-size-adjust:100%;text-size-adjust:100%}
 body{margin:0;touch-action:pan-y;background:#0d0d12;color:#f4f4f8;font-family:Arial,Helvetica,sans-serif;padding-bottom:30px}
 button{font-family:inherit;cursor:pointer}
@@ -91,12 +96,34 @@ button:active{transform:scale(.93);filter:brightness(1.25)}
 .grid img{width:100%;aspect-ratio:1;object-fit:cover;border-radius:10px;background:#262633;display:block}
 .grid img.sel{outline:3px solid #FFB020}
 .edit{border:none;background:#262633;color:#FFB020;border-radius:10px;padding:8px 10px;font-size:14px;font-weight:bold;flex:none;margin-left:6px}
+/* ---- enviar al radio (dentro del control: la subida sigue aunque cambies de pestaña) ---- */
+#cajaE label{display:block;color:#FFB020;font-size:12px;font-weight:bold;margin:4px 2px 6px}
+#cajaE select,#cajaE input[type=text]{width:100%;padding:0 14px;height:48px;border-radius:12px;border:1px solid #2c2c3a;background:#1c1c26;color:#fff;font-size:16px;outline:none}
+#eNueva{margin-top:8px;display:none}
+#cajaE label.chk{display:flex;color:#f4f4f8;font-size:14px;font-weight:normal;margin:10px 0}
+.chk{display:flex;align-items:center;gap:10px;background:#1c1c26;border-radius:12px;padding:12px 14px;margin:10px 0;font-size:14px}
+.chk input{width:22px;height:22px;accent-color:#FFB020;flex:none}
+.sub{padding:10px 14px;border-top:1px solid #262632;font-size:14px}
+.sub:first-child{border-top:none}
+.sub .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sub .es{font-size:12px;margin-top:3px;color:#7fb0ff}
+.sub.ok .es{color:#4ecb7a}.sub.err .es{color:#ff6b6b}.sub.ign .es{color:#c9a24a}
+.sub .pb{height:4px;border-radius:2px;background:#262633;margin-top:6px;overflow:hidden}.sub .pb i{display:block;height:100%;width:0;background:#FFB020}
+.avz{margin:18px 0 6px}
+.avz summary{list-style:none;color:#6a6a78;font-size:13px;padding:8px 2px;cursor:pointer;display:inline-block}
+.avz summary::-webkit-details-marker{display:none}
+.avz[open] summary{color:#9a9aa8}
+.actu{background:#1c1c26;border:1px solid #2c2c3a;border-radius:14px;padding:14px;margin:6px 0 6px}
+.actuT{font-weight:bold;font-size:16px;margin-bottom:4px}
+#ctlEstado{overflow-wrap:anywhere}
+#pill{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:#FFB020;color:#1a1a1a;font-weight:bold;font-size:14px;padding:10px 16px;border-radius:22px;box-shadow:0 6px 20px #0008;z-index:7;display:none;white-space:nowrap}
+.hoja .ok.gris{background:#262633;color:#f4f4f8}
 .hoja .cerrar{width:100%;border:none;border-radius:12px;background:#262633;color:#f4f4f8;padding:13px;font-size:15px;margin-top:4px}
 </style>
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><h1>Control del radio</h1><a href="/enviar">Enviar archivos &rarr;</a></div>
+  <div class="top"><h1>Control del radio</h1><a href="#" onclick="verTab('e');return false">Enviar archivos &rarr;</a></div>
   <div class="estado" id="estado">Conectando...</div>
 
   <div class="ahora">
@@ -135,11 +162,33 @@ button:active{transform:scale(.93);filter:brightness(1.25)}
     <button id="tabC" class="on" onclick="verTab('c')">Carpetas</button>
     <button id="tabB" onclick="verTab('b')">Buscar</button>
     <button id="tabL" onclick="verTab('l')">Listas</button>
+    <button id="tabE" onclick="verTab('e')">Enviar</button>
   </div>
   <div class="buscar" id="cajaB" style="display:none">
     <input id="q" type="search" placeholder="Artista o canción..." autocomplete="off">
   </div>
   <div id="cajaL" style="display:none" class="fila"><button class="nueva" onclick="nuevaLista()">+ Nueva lista</button><button class="nueva" style="background:#262633;color:#FFB020" onclick="agregarActual()">+ Agregar la que suena</button></div>
+  <div id="cajaE" style="display:none">
+    <label>CARPETA PARA LAS CANCIONES</label>
+    <select id="eDest" onchange="cambioDest()"><option value="">Descarga (por defecto)</option></select>
+    <input id="eNueva" type="text" placeholder="Nombre de la carpeta nueva (ej: Bachata 2026)" maxlength="60">
+    <label class="chk"><input type="checkbox" id="eReemp"> Reemplazar sin preguntar si ya está en el radio</label>
+    <input id="eArch" type="file" accept="*/*" multiple style="display:none" onchange="elegidos()">
+    <button class="nueva" onclick="$('eArch').click()">+ Elegir archivos (música, video, APK...)</button>
+    <div class="etq">Videos van a la carpeta Videos, APK y otros a Archivos. Las canciones que ya están en esa carpeta se saltan, y al final te pregunta si las quieres reemplazar.</div>
+    <div class="lista" id="subidas" style="display:none"></div>
+    <details class="avz">
+    <summary>&#9881; Opciones avanzadas</summary>
+    <div class="actu">
+      <div class="actuT">Actualizar este control (HTML)</div>
+      <div class="etq" style="margin:2px 0 10px">Control en uso: <b id="ctlUso" style="color:#f4f4f8">...</b>. Escoge el <b>control.html</b> nuevo: el radio lo guarda y lo usa sin compilar ni instalar nada.</div>
+      <input id="eCtl" type="file" accept=".html,.htm,text/html" style="display:none" onchange="subirControl()">
+      <button class="nueva" style="background:#262633;color:#FFB020;border:1px solid #FFB02066" onclick="$('eCtl').click()">&#8635; Escoger control.html y actualizar</button>
+      <button class="nueva" id="bOrig" style="background:#1c1c26;color:#b8b8c6;border:1px solid #333;display:none" onclick="volverOriginal()">Volver al control original</button>
+      <div id="ctlEstado" class="etq"></div>
+    </div>
+    </details>
+  </div>
   <div class="lista" id="lista"><div class="vacio">Cargando...</div></div>
 </div>
 
@@ -160,6 +209,17 @@ button:active{transform:scale(.93);filter:brightness(1.25)}
   </div>
 </div>
 <div class="aviso" id="aviso"></div>
+<div id="pill" onclick="verTab('e')"></div>
+<div class="velo" id="velo3">
+  <div class="hoja">
+    <h3 id="h3tit">Listo</h3>
+    <div id="h3sub" style="color:#b8b8c6;font-size:14px;margin:0 0 10px"></div>
+    <div id="h3lista" style="max-height:30vh;overflow:auto;background:#262633;border-radius:12px;padding:6px 12px;margin-bottom:10px;font-size:13px;color:#c9a24a"></div>
+    <button class="ok" id="h3reint" onclick="reintentarFallidas()">Reintentar</button>
+    <button class="ok" id="h3remp" onclick="reemplazarSaltadas()">Reemplazarlas</button>
+    <button class="ok gris" onclick="cerrarResumen()">Cerrar</button>
+  </div>
+</div>
 
 <script>
 var actualCS = null, ultimoId = null, tab = 'c', tBusq = null, durActual = 0, arrastrando = false, paraAgregar = null, listaAbierta = null;
@@ -176,6 +236,7 @@ function pedir(url, cb){
 function conectado(ok){ var e = $('estado'); e.textContent = ok ? 'Conectado al radio' : 'Sin conexión con el radio (revisa el WiFi)'; e.className = ok ? 'estado' : 'estado off'; }
 function ponerBarra(v){ var b = $('prog'); b.value = v; b.style.setProperty('--p', (v/10) + '%'); }
 function pintar(d){
+  if (d && d.ctl) { var cu = $('ctlUso'); if (cu) cu.textContent = d.ctl === 'personal' ? 'el nuevo (mandado por WiFi)' : 'el original de la app'; var bo = $('bOrig'); if (bo) bo.style.display = d.ctl === 'personal' ? 'block' : 'none'; }
   if (!d || d.error) return;
   $('tit').textContent = d.titulo || 'Nada sonando';
   $('art').textContent = d.artista || '';
@@ -261,6 +322,7 @@ function verCarpetas(){
   });
 }
 function abrir(c, el){
+  ultimaAbierta = { c: c, el: el };
   var nombre = el.getAttribute('data-n');
   $('lista').innerHTML = '<div class="vacio">Cargando...</div>';
   pedir('/api/canciones?c=' + c, function(arr){
@@ -351,7 +413,8 @@ function opciones(c, s, btn, t, a){
     '<div class="opc" onclick="editarNombre()"><span>&#9998;</span>Editar nombre y artista</div>' +
     '<div class="opc" onclick="buscarCaratulas()"><span>&#9635;</span>Buscar carátula en internet</div>' +
     '<div class="opc" onclick="moverA()"><span>&#8599;</span>Mover a otra carpeta</div>' +
-    '<div class="opc" onclick="cerrarHoja2();elegirLista({c:' + c + ',s:' + s + '},null);$(\'hojaTit\').textContent=opc.t"><span>+</span>Agregar a una lista</div>';
+    '<div class="opc" onclick="cerrarHoja2();elegirLista({c:' + c + ',s:' + s + '},null);$(\'hojaTit\').textContent=opc.t"><span>+</span>Agregar a una lista</div>' +
+    '<div class="opc" style="color:#ff7b7b" onclick="borrarCancion()"><span>&#10005;</span>Borrar del USB</div>';
   $('velo2').className = 'velo ver';
 }
 function cerrarHoja2(){ $('velo2').className = 'velo'; }
@@ -409,16 +472,161 @@ function confirmarMover(d, nombre){
     if (r && r.ok) { aviso('Moviendo a ' + nombre + '...'); cerrarHoja2(); setTimeout(function(){ if (tab === 'c') verCarpetas(); else recargarLista(); }, 3000); } else aviso((r && r.msg) || 'No se pudo mover');
   });
 }
+function borrarCancion(){
+  if (!confirm('¿Borrar "' + opc.t + '" de la memoria USB?\n\nNo se puede deshacer.')) return;
+  pedir('/api/borrar?c=' + opc.c + '&s=' + opc.s, function(r){
+    if (r && r.ok) {
+      aviso('Canción borrada'); cerrarHoja2();
+      if (tab === 'c' && ultimaAbierta && ultimaAbierta.c === opc.c) abrir(ultimaAbierta.c, ultimaAbierta.el); else if (tab === 'c') verCarpetas(); else recargarLista();
+    } else aviso((r && r.msg) || 'No se pudo borrar');
+  });
+}
+var ultimaAbierta = null;
 function recargarLista(){ if (tab === 'b') buscar(); else if (tab === 'l' && listaAbierta) pintarLista(); }
 
 function verTab(t){
   tab = t;
-  $('tabC').className = t === 'c' ? 'on' : ''; $('tabB').className = t === 'b' ? 'on' : ''; $('tabL').className = t === 'l' ? 'on' : '';
+  $('tabC').className = t === 'c' ? 'on' : ''; $('tabB').className = t === 'b' ? 'on' : ''; $('tabL').className = t === 'l' ? 'on' : ''; $('tabE').className = t === 'e' ? 'on' : '';
   $('cajaB').style.display = t === 'b' ? 'flex' : 'none';
   $('cajaL').style.display = 'none';
+  $('cajaE').style.display = t === 'e' ? 'block' : 'none';
+  $('lista').style.display = t === 'e' ? 'none' : 'block';
+  pintarPill();
+  if (t === 'e') { cargarDestinos(); try { $('cajaE').scrollIntoView({behavior:'smooth', block:'start'}); } catch(e){} return; }
   if (t === 'c') verCarpetas(); else if (t === 'b') { buscar(); $('q').focus(); } else verListas();
 }
-estado(); verCarpetas();
+
+// ===== ENVIAR AL RADIO: la cola vive en esta misma pagina, asi sigue subiendo aunque cambies de pestaña =====
+// Sube todas; las que ya estan en la carpeta se saltan. Al final dice cuantas se saltaron y pregunta si reemplazarlas.
+var cola = [], subiendo = false, hechas = 0, totalCola = 0, pctActual = 0;
+var res = { subidas: 0, saltadas: [], errores: 0, fallidas: [] };
+var destinosCargados = false;
+function cargarDestinos(){
+  if (destinosCargados) return;
+  pedir('/api/destinos', function(arr){
+    if (!arr) return; destinosCargados = true;
+    var sel = $('eDest'), vistos = {};
+    for (var i = 0; i < arr.length; i++) { var n = arr[i].n; if (!n || vistos[n.toLowerCase()] || n.toLowerCase() === 'descarga') continue; vistos[n.toLowerCase()] = 1; var o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); }
+    var o2 = document.createElement('option'); o2.value = '__nueva__'; o2.textContent = '+ Crear carpeta nueva...'; sel.appendChild(o2);
+    sel.value = '';   // siempre arranca en Descarga
+  });
+}
+function cambioDest(){ var n = $('eDest').value === '__nueva__'; $('eNueva').style.display = n ? 'block' : 'none'; if (n) $('eNueva').focus(); }
+function carpetaElegida(){
+  if ($('eDest').value === '__nueva__') return $('eNueva').value.replace(/[\\\/:*?"<>|]/g, '').trim();
+  return $('eDest').value;
+}
+function elegidos(){
+  var fs = $('eArch').files; if (!fs.length) return;
+  if ($('eDest').value === '__nueva__' && !carpetaElegida()) { aviso('Escribe el nombre de la carpeta nueva'); $('eArch').value = ''; $('eNueva').focus(); return; }
+  var c = carpetaElegida(), caja = $('subidas'); caja.style.display = 'block';
+  for (var k = 0; k < fs.length; k++) {
+    var f = fs[k], row = document.createElement('div'); row.className = 'sub';
+    row.innerHTML = '<div class="nm"></div><div class="es">En espera' + (c ? ' &rarr; ' + esc(c) : '') + '</div><div class="pb"><i></i></div>';
+    row.querySelector('.nm').textContent = f.name;
+    caja.insertBefore(row, caja.firstChild);
+    cola.push({ file: f, row: row, carpeta: c, reemplazar: $('eReemp').checked }); totalCola++;
+  }
+  $('eArch').value = ''; pintarPill(); procesar();
+}
+function marcar(it, clase, txt, pct){ it.row.className = 'sub' + (clase ? ' ' + clase : ''); it.row.querySelector('.es').textContent = txt; if (pct != null) it.row.querySelector('.pb i').style.width = pct + '%'; }
+function siguienteSub(){ subiendo = false; hechas++; pctActual = 0; pintarPill(); procesar(); }
+function procesar(){
+  if (subiendo) return;
+  if (!cola.length) { pintarPill(); if (totalCola) terminoTodo(); return; }
+  subiendo = true; var it = cola.shift();
+  if (it.reemplazar) { subir(it, true); return; }   // "Reemplazar sin preguntar": ni revisa
+  marcar(it, '', 'Revisando si ya está en el radio...', 0);
+  var u = '/existe?nombre=' + encodeURIComponent(it.file.name) + (it.carpeta ? '&carpeta=' + encodeURIComponent(it.carpeta) : '');
+  pedir(u, function(d){
+    if (d && d.existe) { marcar(it, 'ign', 'Ya estaba en el radio: se saltó', 0); res.saltadas.push(it); siguienteSub(); return; }
+    subir(it, false);
+  });
+}
+function subir(it, reemplaza){
+  marcar(it, '', (reemplaza ? 'Reemplazando' : 'Enviando') + '... 0%', 0);
+  var x = new XMLHttpRequest();
+  x.open('POST', '/subir?nombre=' + encodeURIComponent(it.file.name) + (it.carpeta ? '&carpeta=' + encodeURIComponent(it.carpeta) : '') + (reemplaza ? '&reemplazar=1' : ''));
+  x.upload.onprogress = function(e){ if (e.lengthComputable) { var p = Math.round(e.loaded / e.total * 100); pctActual = p; marcar(it, '', (reemplaza ? 'Reemplazando' : 'Enviando') + '... ' + p + '%', p); pintarPill(); } };
+  x.onload = function(){
+    if (x.status === 200) { res.subidas++; marcar(it, 'ok', (reemplaza ? 'Reemplazada. ' : '') + (x.responseText || 'OK'), 100); }
+    else if (x.status === 409) { marcar(it, 'ign', 'Ya estaba en el radio: se saltó', 0); res.saltadas.push(it); }
+    else { fallo(it, (x.responseText || ('Error ' + x.status)).replace(/^ERROR:\s*/, '')); return; }
+    siguienteSub();
+  };
+  // se cayo la conexion: se reintenta sola hasta 2 veces antes de darla por fallida
+  x.onerror = function(){
+    var motivo = 'Se cortó la conexión WiFi' + (pctActual ? ' al ' + pctActual + '%' : ' antes de empezar') + ' (el radio se alejó, se apagó la pantalla del celular o el radio se reinició)';
+    it.intentos = (it.intentos || 0) + 1;
+    if (it.intentos <= 2) { marcar(it, '', 'Se cortó; reintentando (' + it.intentos + ' de 2)...', 0); setTimeout(function(){ subir(it, reemplaza); }, 2500); return; }
+    fallo(it, motivo);
+  };
+  x.timeout = 0;
+  x.send(it.file);
+}
+function fallo(it, motivo){ res.errores++; it.motivo = motivo; res.fallidas.push(it); marcar(it, 'err', 'No se subió: ' + motivo, 0); siguienteSub(); }
+// al final: resumen. Si se saltaron repetidas, pregunta si reemplazarlas
+function terminoTodo(){
+  var n = res.saltadas.length, txt = res.subidas + (res.subidas === 1 ? ' canción subida' : ' canciones subidas');
+  if (res.errores) txt += ' · ' + res.errores + ' con error';
+  hechas = 0; totalCola = 0; pintarPill();
+  var nf = res.fallidas.length;
+  if (!n && !nf) { aviso('Listo: ' + txt); res = { subidas: 0, saltadas: [], errores: 0, fallidas: [] }; return; }
+  $('h3tit').textContent = nf ? (nf === 1 ? '1 canción no se pudo subir' : nf + ' canciones no se pudieron subir') : (n === 1 ? '1 canción ya estaba en el radio' : n + ' canciones ya estaban en el radio');
+  $('h3sub').textContent = txt + '.' + (n && nf ? ' Además ' + n + (n === 1 ? ' ya estaba' : ' ya estaban') + ' en el radio.' : '');
+  var h = '';
+  for (var j = 0; j < nf; j++) h += '<div style="padding:6px 0;border-bottom:1px solid #333;color:#ff8a8a">' + esc(res.fallidas[j].file.name) + '<div style="color:#b8b8c6;font-size:12px;margin-top:2px">Motivo: ' + esc(res.fallidas[j].motivo) + '</div></div>';
+  for (var i = 0; i < n; i++) h += '<div style="padding:5px 0;border-bottom:1px solid #333">' + esc(res.saltadas[i].file.name) + (res.saltadas[i].carpeta ? ' <span style="color:#8b8b9a">(' + esc(res.saltadas[i].carpeta) + ')</span>' : '') + ' <span style="color:#8b8b9a">· ya estaba</span></div>';
+  $('h3lista').innerHTML = h;
+  $('h3remp').style.display = n ? 'block' : 'none';
+  $('h3remp').textContent = n === 1 ? 'Reemplazar la repetida' : 'Reemplazar las ' + n + ' repetidas';
+  $('h3reint').style.display = nf ? 'block' : 'none';
+  $('h3reint').textContent = nf === 1 ? 'Reintentar la que falló' : 'Reintentar las ' + nf + ' que fallaron';
+  $('velo3').className = 'velo ver';
+}
+function reintentarFallidas(){
+  var lista = res.fallidas; res.fallidas = []; res.errores = 0;
+  if (!res.saltadas.length) { res = { subidas: 0, saltadas: [], errores: 0, fallidas: [] }; $('velo3').className = 'velo'; } else terminoAuxiliar();
+  for (var i = 0; i < lista.length; i++) { lista[i].intentos = 0; marcar(lista[i], '', 'En espera para reintentar', 0); cola.push(lista[i]); totalCola++; }
+  pintarPill(); procesar();
+}
+function terminoAuxiliar(){ $('velo3').className = 'velo'; }
+function reemplazarSaltadas(){
+  var lista = res.saltadas; res.saltadas = [];
+  if (!res.fallidas.length) { res = { subidas: 0, saltadas: [], errores: 0, fallidas: [] }; }
+  $('velo3').className = 'velo';
+  for (var i = 0; i < lista.length; i++) { lista[i].reemplazar = true; marcar(lista[i], '', 'En espera para reemplazar', 0); cola.push(lista[i]); totalCola++; }
+  pintarPill(); procesar();
+}
+function cerrarResumen(){ $('velo3').className = 'velo'; res = { subidas: 0, saltadas: [], errores: 0, fallidas: [] }; }
+// ===== actualizar este control mandando un control.html nuevo al radio =====
+function subirControl(){
+  var f = $('eCtl').files[0]; $('eCtl').value = '';
+  if (!f) return;
+  if (!/\.html?$/i.test(f.name)) { aviso('Escoge un archivo .html'); return; }
+  if (!confirm('¿Usar "' + f.name + '" como el nuevo control del radio?')) return;
+  var est = $('ctlEstado'); est.style.color = '#7fb0ff'; est.textContent = 'Enviando al radio...';
+  var x = new XMLHttpRequest(); x.open('POST', '/control_html');
+  x.onload = function(){
+    if (x.status === 200) { est.style.color = '#4ecb7a'; est.textContent = '✔ Control actualizado. Se va a recargar...'; setTimeout(function(){ location.href = '/'; }, 1500); }
+    else { est.style.color = '#ff6b6b'; est.textContent = 'No se pudo: ' + (x.responseText || ('error ' + x.status)).replace(/^ERROR:\s*/, ''); }
+  };
+  x.onerror = function(){ est.style.color = '#ff6b6b'; est.textContent = 'Se cortó la conexión WiFi. Prueba otra vez.'; };
+  x.send(f);
+}
+function volverOriginal(){
+  if (!confirm('¿Volver al control original que trae la app?')) return;
+  location.href = '/control_restaurar';
+}
+function pintarPill(){
+  var p = $('pill'), activo = subiendo || cola.length;
+  if (!activo) { p.style.display = 'none'; return; }
+  p.textContent = 'Subiendo ' + Math.min(hechas + 1, totalCola) + ' de ' + totalCola + ' · ' + pctActual + '%';
+  p.style.display = tab === 'e' ? 'none' : 'block';
+}
+window.addEventListener('beforeunload', function(e){ if (subiendo || cola.length) { e.preventDefault(); e.returnValue = 'Se están subiendo canciones al radio'; return e.returnValue; } });
+estado();
+if (location.pathname.indexOf('/enviar') === 0 || location.hash === '#enviar') verTab('e'); else verCarpetas();
 setInterval(estado, 1500);
 </script>
 </body>

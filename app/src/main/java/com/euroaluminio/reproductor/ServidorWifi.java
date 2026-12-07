@@ -15,7 +15,8 @@ public class ServidorWifi {
 
     public interface Callback { void archivoRecibido(String nombre); java.io.File carpetaDestino(String nombre); java.io.File carpetaElegida(String nombreCarpeta); }
     // Control remoto desde el celular (pagina + API JSON + caratula)
-    public interface Control { String api(String ruta); byte[] caratula(); String paginaControl(); }
+    public interface Control { String api(String ruta); byte[] caratula(); String paginaControl();
+        String paginaOriginal(); String guardarControl(byte[] html); void restaurarControl(); }
     private volatile Control control;
     public void setControl(Control c) { this.control = c; }
 
@@ -73,6 +74,30 @@ public class ServidorWifi {
                 }
             }
 
+            if (metodo.equals("POST") && ruta.startsWith("/control_html") && control != null) {
+                // control nuevo (HTML) mandado desde el celular: se guarda y se usa en vez del que trae la app
+                String r;
+                if (contentLength <= 0 || contentLength > 4 * 1024 * 1024) { descartar(in, contentLength); r = "ERROR: archivo vacío o muy grande"; }
+                else {
+                    byte[] b = new byte[(int) contentLength]; int off = 0, n;
+                    while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
+                    if (off < b.length) r = "ERROR: llegó incompleto, prueba otra vez";
+                    else { String e = null; try { e = control.guardarControl(b); } catch (Throwable t) { e = "" + t; } r = (e == null) ? "OK" : ("ERROR: " + e); }
+                }
+                responder(out, r.startsWith("OK") ? "200 OK" : "400 Error", "text/plain; charset=utf-8", r);
+                out.flush(); try { s.close(); } catch (Exception e) {} return;
+            }
+            if (ruta.startsWith("/control_restaurar") && control != null) {
+                try { control.restaurarControl(); } catch (Throwable t) {}
+                responder(out, "200 OK", "text/html; charset=utf-8", "<!DOCTYPE html><meta charset='utf-8'><meta http-equiv='refresh' content='1;url=/'><body style='background:#0d0d12;color:#fff;font-family:Arial;padding:30px'>Control original restaurado. Abriendo...</body>");
+                out.flush(); try { s.close(); } catch (Exception e) {} return;
+            }
+            if (ruta.startsWith("/original") && control != null) {
+                // modo seguro: siempre el control que trae la app (por si el HTML nuevo salio malo)
+                String pag = null; try { pag = control.paginaOriginal(); } catch (Throwable t) {}
+                responder(out, "200 OK", "text/html; charset=utf-8", pag != null ? pag : paginaHtml());
+                out.flush(); try { s.close(); } catch (Exception e) {} return;
+            }
             if (metodo.equals("POST") && ruta.startsWith("/subir")) {
                 String nombre = "cancion.mp3";
                 int q = ruta.indexOf("nombre=");
@@ -85,16 +110,47 @@ public class ServidorWifi {
                 boolean ok = false;
                 String err = "";
                 try {
-                    File dir = null;
-                    String ext = nombre.toLowerCase(java.util.Locale.US);
-                    boolean esMusica = ext.endsWith(".mp3") || ext.endsWith(".m4a") || ext.endsWith(".aac") || ext.endsWith(".ogg")
-                        || ext.endsWith(".wav") || ext.endsWith(".flac") || ext.endsWith(".wma") || ext.endsWith(".opus") || ext.endsWith(".amr");
-                    if (cb != null && carpetaPedida != null && esMusica) dir = cb.carpetaElegida(carpetaPedida);   // carpeta que escogio/creo el usuario (solo canciones)
-                    if (dir == null && cb != null) dir = cb.carpetaDestino(nombre);   // carpeta según tipo (Videos o Descarga), fresca
+                    File dir = resolverDir(nombre, carpetaPedida);
                     if (dir != null && !dir.exists()) dir.mkdirs();
                     if (dir == null) { responder(out, "500 Error", "text/plain; charset=utf-8", "No hay memoria USB detectada"); out.flush(); s.close(); return; }
                     File dest = new File(dir, nombre);
-                    FileOutputStream fos = new FileOutputStream(dest);
+                    boolean reemplazar = "1".equals(param(ruta, "reemplazar"));
+                    if (dest.exists() && dest.length() > 0 && !reemplazar) {
+                        // ya esta y no pidio reemplazar: se descarta lo que llega y se avisa
+                        byte[] tir = new byte[65536]; long f2 = contentLength; int n2;
+                        try { while (f2 > 0 && (n2 = in.read(tir, 0, (int) Math.min(tir.length, f2))) > 0) f2 -= n2; } catch (Throwable t) {}
+                        responder(out, "409 Conflict", "text/plain; charset=utf-8", "YA EXISTE");
+                        out.flush(); try { s.close(); } catch (Exception e) {} return;
+                    }
+                    // ¿cabe en la memoria?
+                    try {
+                        long libre = dir.getUsableSpace();
+                        if (libre > 0 && contentLength > 0 && libre < contentLength + 1024 * 1024) {
+                            descartar(in, contentLength);
+                            responder(out, "507 Lleno", "text/plain; charset=utf-8", "ERROR: la memoria USB está llena (quedan " + (libre / (1024 * 1024)) + " MB y la canción pesa " + Math.max(1, contentLength / (1024 * 1024)) + " MB)");
+                            out.flush(); try { s.close(); } catch (Exception e) {} return;
+                        }
+                    } catch (Throwable t) {}
+                    File tmp = new File(dir, nombre + ".subiendo");   // se escribe aparte; si se corta, la vieja no se pierde
+                    FileOutputStream fos = null;
+                    try { fos = new FileOutputStream(tmp); }
+                    catch (Throwable t1) {
+                        // algunas memorias USB del radio no aceptan acentos ni ñ en el nombre: se intenta sin ellos
+                        String sin = sinAcentos(nombre);
+                        if (!sin.equals(nombre)) {
+                            try { nombre = sin; dest = new File(dir, nombre); tmp = new File(dir, nombre + ".subiendo");
+                                  if (dest.exists() && dest.length() > 0 && !reemplazar) { descartar(in, contentLength); responder(out, "409 Conflict", "text/plain; charset=utf-8", "YA EXISTE"); out.flush(); try { s.close(); } catch (Exception e) {} return; }
+                                  fos = new FileOutputStream(tmp); } catch (Throwable t2) { fos = null; }
+                        }
+                        if (fos == null) {
+                            descartar(in, contentLength);
+                            boolean soloLectura = !dir.canWrite();
+                            responder(out, "500 Error", "text/plain; charset=utf-8", soloLectura
+                                ? "ERROR: la memoria USB no deja escribir (está de solo lectura o se desconectó)"
+                                : "ERROR: la memoria USB no aceptó el nombre del archivo (" + t1.getMessage() + ")");
+                            out.flush(); try { s.close(); } catch (Exception e) {} return;
+                        }
+                    }
                     byte[] buf = new byte[65536];
                     long falta = contentLength; int n; boolean completo = true;
                     try {
@@ -102,19 +158,38 @@ public class ServidorWifi {
                             fos.write(buf, 0, n); falta -= n;
                         }
                         fos.flush();
-                    } catch (Throwable wt) { completo = false; err = "" + wt; }
+                    } catch (Throwable wt) {
+                        completo = false;
+                        String m = "" + wt;
+                        if (m.indexOf("ENOSPC") >= 0 || m.toLowerCase().indexOf("no space") >= 0) err = "la memoria USB se llenó";
+                        else if (m.indexOf("Timeout") >= 0 || m.indexOf("timed out") >= 0) err = "el celular dejó de enviar (WiFi débil o pantalla apagada)";
+                        else if (m.indexOf("EIO") >= 0) err = "la memoria USB dio error al escribir (revísala o cámbiala)";
+                        else err = "se cortó la conexión WiFi a mitad (" + m + ")";
+                    }
                     try { fos.close(); } catch (Exception e) {}
+                    if (completo && falta <= 0) {
+                        if (dest.exists()) dest.delete();
+                        if (!tmp.renameTo(dest)) { completo = false; err = "No se pudo guardar"; }
+                    }
+                    if (!(completo && falta <= 0)) { try { tmp.delete(); } catch (Exception e) {} }
                     if (completo && falta <= 0) { ok = true; if (cb != null) cb.archivoRecibido(nombre);
                         String ruta2 = dir.getAbsolutePath();
                         String low2 = ruta2.toLowerCase();
                         boolean enUsb = low2.indexOf("emulated") < 0 && !low2.startsWith("/sdcard") && low2.indexOf("/data/") < 0;
-                        responder(out, "200 OK", "text/plain; charset=utf-8", (enUsb ? "OK en USB: " : "OJO: guardado en memoria INTERNA (no se detectó USB): ") + ruta2);
+                        responder(out, "200 OK", "text/plain; charset=utf-8", (enUsb ? "OK en USB: " : "OJO: guardado en memoria INTERNA (no se detectó USB): ") + ruta2 + "/" + nombre);
                         out.flush(); try { s.close(); } catch (Exception e) {} return;
                     }
-                    else { try { dest.delete(); } catch (Exception e) {}   // borrar archivo a medias
-                        if (err.length() == 0) err = "Se cortó la subida"; }
-                } catch (Throwable t) { ok = false; err = "" + t; }
+                    else { try { tmp.delete(); } catch (Exception e) {}   // borrar archivo a medias
+                        if (err.length() == 0) err = "Se cortó la subida: llegó incompleta (" + (contentLength - falta) / 1024 + " de " + contentLength / 1024 + " KB)"; }
+                } catch (Throwable t) { ok = false; err = "" + t; try { descartar(in, contentLength); } catch (Throwable t3) {} }
                 responder(out, ok ? "200 OK" : "500 Error", "text/plain; charset=utf-8", ok ? "OK" : ("ERROR: " + err));
+            } else if (ruta.startsWith("/existe")) {
+                // el celular pregunta antes de subir: ¿ya esta esa cancion en esa carpeta?
+                String nom = limpiarNombreArchivo(param(ruta, "nombre"));
+                File dir = resolverDir(nom, param(ruta, "carpeta"));
+                File f = (dir != null) ? new File(dir, nom) : null;
+                boolean hay = f != null && f.exists() && f.length() > 0;
+                responder(out, "200 OK", "application/json; charset=utf-8", "{\"existe\":" + hay + ",\"tam\":" + (hay ? f.length() : 0) + ",\"usb\":" + (dir != null) + "}");
             } else if (ruta.startsWith("/api/") && control != null) {
                 String json;
                 try { json = control.api(ruta); } catch (Throwable t) { json = "{\"error\":\"" + t + "\"}"; }
@@ -125,7 +200,7 @@ public class ServidorWifi {
                 try { img = control.caratula(); } catch (Throwable t) {}
                 if (img != null) responderBytes(out, "200 OK", "image/jpeg", img);
                 else responder(out, "404 Not Found", "text/plain", "sin caratula");
-            } else if (ruta.startsWith("/enviar") || control == null) {
+            } else if (control == null) {
                 responder(out, "200 OK", "text/html; charset=utf-8", paginaHtml());
             } else {
                 String pag = null;
@@ -173,6 +248,34 @@ public class ServidorWifi {
         out.write(b);
     }
 
+    // lee y bota lo que falta del archivo: asi el celular recibe el motivo del error en vez de "error de conexion"
+    private void descartar(InputStream in, long falta) {
+        try { byte[] b = new byte[65536]; int n; while (falta > 0 && (n = in.read(b, 0, (int) Math.min(b.length, falta))) > 0) falta -= n; } catch (Throwable t) {}
+    }
+    private static String sinAcentos(String n) {
+        try {
+            String r = java.text.Normalizer.normalize(n, java.text.Normalizer.Form.NFD).replaceAll("\\p{InCombiningDiacriticalMarks}+", "");
+            StringBuilder b = new StringBuilder();
+            for (int i = 0; i < r.length(); i++) { char c = r.charAt(i); b.append(c < 128 ? c : '_'); }
+            return b.toString();
+        } catch (Throwable t) { return n; }
+    }
+    private String param(String ruta, String k) {
+        int q = ruta.indexOf("?"); if (q < 0) return null;
+        String[] ps = ruta.substring(q + 1).split("&");
+        for (String p : ps) { int e = p.indexOf('='); if (e > 0 && p.substring(0, e).equals(k)) return urldecode(p.substring(e + 1)); }
+        return null;
+    }
+    // carpeta donde va un archivo: la que escogio el usuario (solo canciones) o la de siempre segun el tipo
+    private File resolverDir(String nombre, String carpetaPedida) {
+        File dir = null;
+        String ext = nombre.toLowerCase(java.util.Locale.US);
+        boolean esMusica = ext.endsWith(".mp3") || ext.endsWith(".m4a") || ext.endsWith(".aac") || ext.endsWith(".ogg")
+            || ext.endsWith(".wav") || ext.endsWith(".flac") || ext.endsWith(".wma") || ext.endsWith(".opus") || ext.endsWith(".amr");
+        try { if (cb != null && carpetaPedida != null && carpetaPedida.trim().length() > 0 && esMusica) dir = cb.carpetaElegida(carpetaPedida.trim()); } catch (Throwable t) {}
+        try { if (dir == null && cb != null) dir = cb.carpetaDestino(nombre); } catch (Throwable t) {}
+        return dir;
+    }
     private String urldecode(String s) {
         try { return java.net.URLDecoder.decode(s, "UTF-8"); } catch (Exception e) { return s; }
     }

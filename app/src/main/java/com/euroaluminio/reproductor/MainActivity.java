@@ -334,6 +334,7 @@ public class MainActivity extends Activity {
     private String ultPathIdx = null; private int ultC = -1, ultS = -1;
     private String estadoJson() throws Exception {
         org.json.JSONObject o = new org.json.JSONObject();
+        try { o.put("ctl", new java.io.File(getFilesDir(), "control_personal.html").exists() ? "personal" : "original"); } catch (Throwable t) {}
         Song s = cancionActual();
         o.put("titulo", s != null ? (s.title != null && s.title.length() > 0 ? s.title : nombreDe(s)) : "");
         o.put("artista", s != null && s.artist != null && !s.artist.equals("Desconocido") ? s.artist : "");
@@ -436,7 +437,40 @@ public class MainActivity extends Activity {
     }
     private ServidorWifi.Control crearControlRemoto() {
         return new ServidorWifi.Control() {
+            // control personal: si se mando un control.html nuevo por WiFi, se usa ese
             public String paginaControl() {
+                try {
+                    java.io.File f = new java.io.File(getFilesDir(), "control_personal.html");
+                    if (f.exists() && f.length() > 0) {
+                        java.io.FileInputStream in = new java.io.FileInputStream(f);
+                        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                        byte[] b = new byte[8192]; int n;
+                        while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+                        in.close();
+                        return new String(bo.toByteArray(), "UTF-8");
+                    }
+                } catch (Throwable t) {}
+                return paginaOriginal();
+            }
+            public String guardarControl(byte[] html) {
+                try {
+                    String t = new String(html, "UTF-8");
+                    String low = t.toLowerCase(java.util.Locale.US);
+                    if (low.indexOf("<html") < 0 || low.indexOf("</html>") < 0) return "no es una página HTML completa";
+                    if (t.indexOf("/api/estado") < 0) return "ese HTML no es el control del radio";
+                    java.io.File tmp = new java.io.File(getFilesDir(), "control_personal.tmp");
+                    java.io.FileOutputStream fo = new java.io.FileOutputStream(tmp); fo.write(html); fo.close();
+                    java.io.File f = new java.io.File(getFilesDir(), "control_personal.html");
+                    if (f.exists()) f.delete();
+                    if (!tmp.renameTo(f)) return "no se pudo guardar";
+                    runOnUiThread(new Runnable(){ public void run(){ Toast.makeText(MainActivity.this, "Control del celular actualizado", Toast.LENGTH_SHORT).show(); } });
+                    return null;
+                } catch (Throwable e) { return "" + e; }
+            }
+            public void restaurarControl() {
+                try { new java.io.File(getFilesDir(), "control_personal.html").delete(); } catch (Throwable t) {}
+            }
+            public String paginaOriginal() {
                 if (paginaControlCache == null) {
                     try {
                         java.io.InputStream in = getAssets().open("control.html");
@@ -587,6 +621,17 @@ public class MainActivity extends Activity {
                             org.json.JSONObject o = new org.json.JSONObject(); o.put("c", k); o.put("n", cc.name); arr.put(o);
                         }
                         return arr.toString();
+                    }
+                    if (ruta.startsWith("/api/borrar")) {
+                        // borrar una cancion del USB desde el celular
+                        int c = entero(p.get("c"), -1), i = entero(p.get("s"), -1);
+                        if (c < 0 || c >= carpetas.size() || i < 0 || i >= carpetas.get(c).songs.size()) return "{\"ok\":false,\"msg\":\"No se encontró la canción\"}";
+                        final Song sb = carpetas.get(c).songs.get(i);
+                        final boolean[] res = { false };
+                        final java.util.concurrent.CountDownLatch fin = new java.util.concurrent.CountDownLatch(1);
+                        runOnUiThread(new Runnable(){ public void run(){ try { res[0] = borrarDesdeCelular(sb); } catch (Throwable t) {} fin.countDown(); } });
+                        try { fin.await(5, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable t) {}
+                        return res[0] ? "{\"ok\":true}" : "{\"ok\":false,\"msg\":\"No se pudo borrar (¿USB de solo lectura?)\"}";
                     }
                     if (ruta.startsWith("/api/mover")) {
                         int c = entero(p.get("c"), -1), i = entero(p.get("s"), -1), d = entero(p.get("d"), -1);
@@ -3895,6 +3940,39 @@ public class MainActivity extends Activity {
     private String extNombre(String n) { int d = n.lastIndexOf('.'); return d > 0 ? n.substring(d) : ""; }
 
     // Borra la canción que está sonando (desde la pantalla principal) y pasa a la siguiente
+    // borrar desde el control del celular (sin preguntar aqui: ya pregunto el celular)
+    private boolean borrarDesdeCelular(Song s) {
+        if (s == null || s.path == null) return false;
+        Song sonando = cancionActual();
+        boolean eraLaQueSuena = sonando != null && s.path.equals(sonando.path);
+        Song sig = null;
+        if (eraLaQueSuena && order.size() > 1) {
+            int np = posEnOrden + 1; if (np >= order.size()) np = 0;
+            if (np < order.size() && order.get(np) < songs.size()) sig = songs.get(order.get(np));
+            if (sig == s) sig = null;
+        }
+        boolean seguiaSonando = false;
+        if (eraLaQueSuena) { try { seguiaSonando = mp != null && prepared && mp.isPlaying(); if (mp != null) { mp.stop(); mp.reset(); } } catch (Exception e) {} prepared = false; pintarPlay(false); }
+        boolean borrado = false;
+        try { borrado = new File(s.path).delete(); } catch (Exception e) {}
+        if (!borrado) return false;
+        for (int i = songs.size() - 1; i >= 0; i--) { if (songs.get(i).path != null && songs.get(i).path.equals(s.path)) songs.remove(i); }
+        for (int i = cancionesCarpeta.size() - 1; i >= 0; i--) { if (cancionesCarpeta.get(i).path != null && cancionesCarpeta.get(i).path.equals(s.path)) cancionesCarpeta.remove(i); }
+        for (int k = 0; k < carpetas.size(); k++) { ArrayList<Song> l = carpetas.get(k).songs; for (int i = l.size() - 1; i >= 0; i--) if (l.get(i).path != null && l.get(i).path.equals(s.path)) l.remove(i); }
+        construirOrden();
+        if (eraLaQueSuena) {
+            if (!songs.isEmpty()) {
+                if (sig != null) { int ix = songs.indexOf(sig); posEnOrden = (ix >= 0) ? order.indexOf(ix) : 0; }
+                else if (posEnOrden >= order.size()) posEnOrden = 0;
+                if (posEnOrden < 0) posEnOrden = 0;
+                if (seguiaSonando) cargarYReproducir();
+            }
+        } else if (sonando != null) { int ix = songs.indexOf(sonando); if (ix >= 0) posEnOrden = order.indexOf(ix); }
+        try { adapter.notifyDataSetChanged(); } catch (Exception e) {}
+        try { actualizarHeaderLista(); } catch (Exception e) {}
+        Toast.makeText(this, "Borrada desde el celular: " + nombreDe(s), Toast.LENGTH_SHORT).show();
+        return true;
+    }
     private void borrarCancionActual() {
         final Song s = cancionActual();
         if (s == null) { Toast.makeText(this, "Pon una canción primero", Toast.LENGTH_SHORT).show(); return; }
