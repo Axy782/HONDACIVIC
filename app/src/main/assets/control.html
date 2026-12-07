@@ -109,13 +109,22 @@ button:active{transform:scale(.93);filter:brightness(1.25)}
 .sub .es{font-size:12px;margin-top:3px;color:#7fb0ff}
 .sub.ok .es{color:#4ecb7a}.sub.err .es{color:#ff6b6b}.sub.ign .es{color:#c9a24a}
 .sub .pb{height:4px;border-radius:2px;background:#262633;margin-top:6px;overflow:hidden}.sub .pb i{display:block;height:100%;width:0;background:#FFB020}
-.avz{margin:18px 0 6px}
-.avz summary{list-style:none;color:#6a6a78;font-size:13px;padding:8px 2px;cursor:pointer;display:inline-block}
-.avz summary::-webkit-details-marker{display:none}
-.avz[open] summary{color:#9a9aa8}
-.actu{background:#1c1c26;border:1px solid #2c2c3a;border-radius:14px;padding:14px;margin:6px 0 6px}
-.actuT{font-weight:bold;font-size:16px;margin-bottom:4px}
-#ctlEstado{overflow-wrap:anywhere}
+/* ---- seleccionar varias canciones ---- */
+#herrSel{display:flex;align-items:center;gap:10px;margin:4px 2px 8px;font-size:12px;color:#6a6a78}
+#herrSel button{background:#1c1c26;color:#FFB020;border:1px solid #FFB02055;border-radius:10px;padding:8px 12px;font-weight:bold;font-size:13px}
+#lista.sel .item[data-id]{padding-left:48px;position:relative}
+#lista.sel .item[data-id]:before{content:"";position:absolute;left:14px;top:50%;margin-top:-11px;width:20px;height:20px;border-radius:6px;border:2px solid #555;background:#0d0d12}
+#lista.sel .item.marcada:before{background:#FFB020;border-color:#FFB020}
+#lista.sel .item.marcada:after{content:"\2713";position:absolute;left:19px;top:50%;margin-top:-10px;color:#1a1a1a;font-weight:900;font-size:15px}
+#lista.sel .item.marcada{background:#2e2614}
+#lista.sel .item .mini{display:none}
+#barSel{position:fixed;left:10px;right:10px;bottom:12px;background:#1c1c26;border:1px solid #FFB02066;border-radius:16px;padding:10px;display:none;align-items:center;gap:8px;z-index:8;box-shadow:0 8px 30px #000a}
+#barSel.ver{display:flex}
+#barSel .cnt{flex:1;font-weight:bold;font-size:14px;min-width:0}
+#barSel button{border:0;border-radius:10px;padding:10px 12px;font-weight:bold;background:#262633;color:#f4f4f8;font-size:14px}
+#barSel button.rojo{background:#c0303a;color:#fff}
+.versiones{text-align:center;color:#6a6a78;font-size:12px;padding:18px 0 26px}
+.versiones b{color:#9a9aa8;font-weight:bold}
 #pill{position:fixed;left:50%;bottom:70px;transform:translateX(-50%);background:#FFB020;color:#1a1a1a;font-weight:bold;font-size:14px;padding:10px 16px;border-radius:22px;box-shadow:0 6px 20px #0008;z-index:7;display:none;white-space:nowrap}
 .hoja .ok.gris{background:#262633;color:#f4f4f8}
 .hoja .cerrar{width:100%;border:none;border-radius:12px;background:#262633;color:#f4f4f8;padding:13px;font-size:15px;margin-top:4px}
@@ -177,18 +186,8 @@ button:active{transform:scale(.93);filter:brightness(1.25)}
     <button class="nueva" onclick="$('eArch').click()">+ Elegir archivos (música, video, APK...)</button>
     <div class="etq">Videos van a la carpeta Videos, APK y otros a Archivos. Las canciones que ya están en esa carpeta se saltan, y al final te pregunta si las quieres reemplazar.</div>
     <div class="lista" id="subidas" style="display:none"></div>
-    <details class="avz">
-    <summary>&#9881; Opciones avanzadas</summary>
-    <div class="actu">
-      <div class="actuT">Actualizar este control (HTML)</div>
-      <div class="etq" style="margin:2px 0 10px">Control en uso: <b id="ctlUso" style="color:#f4f4f8">...</b>. Escoge el <b>control.html</b> nuevo: el radio lo guarda y lo usa sin compilar ni instalar nada.</div>
-      <input id="eCtl" type="file" accept=".html,.htm,text/html" style="display:none" onchange="subirControl()">
-      <button class="nueva" style="background:#262633;color:#FFB020;border:1px solid #FFB02066" onclick="$('eCtl').click()">&#8635; Escoger control.html y actualizar</button>
-      <button class="nueva" id="bOrig" style="background:#1c1c26;color:#b8b8c6;border:1px solid #333;display:none" onclick="volverOriginal()">Volver al control original</button>
-      <div id="ctlEstado" class="etq"></div>
-    </div>
-    </details>
   </div>
+  <div id="herrSel" style="display:none"><button onclick="entrarSel()">&#9745; Seleccionar varias</button><span>o mantén presionada una canción</span></div>
   <div class="lista" id="lista"><div class="vacio">Cargando...</div></div>
 </div>
 
@@ -208,8 +207,15 @@ button:active{transform:scale(.93);filter:brightness(1.25)}
     <button class="cerrar" onclick="cerrarHoja2()">Cerrar</button>
   </div>
 </div>
+<div class="versiones" id="versiones">Versión del radio: <b id="verRadio">...</b></div>
 <div class="aviso" id="aviso"></div>
 <div id="pill" onclick="verTab('e')"></div>
+<div id="barSel">
+  <div class="cnt" id="selCnt">0 seleccionadas</div>
+  <button onclick="selTodas()">Todas</button>
+  <button class="rojo" onclick="borrarSel()">Borrar</button>
+  <button onclick="salirSel()">&#10005;</button>
+</div>
 <div class="velo" id="velo3">
   <div class="hoja">
     <h3 id="h3tit">Listo</h3>
@@ -236,7 +242,7 @@ function pedir(url, cb){
 function conectado(ok){ var e = $('estado'); e.textContent = ok ? 'Conectado al radio' : 'Sin conexión con el radio (revisa el WiFi)'; e.className = ok ? 'estado' : 'estado off'; }
 function ponerBarra(v){ var b = $('prog'); b.value = v; b.style.setProperty('--p', (v/10) + '%'); }
 function pintar(d){
-  if (d && d.ctl) { var cu = $('ctlUso'); if (cu) cu.textContent = d.ctl === 'personal' ? 'el nuevo (mandado por WiFi)' : 'el original de la app'; var bo = $('bOrig'); if (bo) bo.style.display = d.ctl === 'personal' ? 'block' : 'none'; }
+  if (d) { var vr = $('verRadio'); if (vr) vr.textContent = d.ver || 'anterior a v248'; }
   if (!d || d.error) return;
   $('tit').textContent = d.titulo || 'Nada sonando';
   $('art').textContent = d.artista || '';
@@ -322,6 +328,7 @@ function verCarpetas(){
   });
 }
 function abrir(c, el){
+  if (modoSel) salirSel();
   ultimaAbierta = { c: c, el: el };
   var nombre = el.getAttribute('data-n');
   $('lista').innerHTML = '<div class="vacio">Cargando...</div>';
@@ -485,11 +492,13 @@ var ultimaAbierta = null;
 function recargarLista(){ if (tab === 'b') buscar(); else if (tab === 'l' && listaAbierta) pintarLista(); }
 
 function verTab(t){
+  if (modoSel) salirSel();
   tab = t;
   $('tabC').className = t === 'c' ? 'on' : ''; $('tabB').className = t === 'b' ? 'on' : ''; $('tabL').className = t === 'l' ? 'on' : ''; $('tabE').className = t === 'e' ? 'on' : '';
   $('cajaB').style.display = t === 'b' ? 'flex' : 'none';
   $('cajaL').style.display = 'none';
   $('cajaE').style.display = t === 'e' ? 'block' : 'none';
+  if (t === 'e') $('herrSel').style.display = 'none';
   $('lista').style.display = t === 'e' ? 'none' : 'block';
   pintarPill();
   if (t === 'e') { cargarDestinos(); try { $('cajaE').scrollIntoView({behavior:'smooth', block:'start'}); } catch(e){} return; }
@@ -599,25 +608,6 @@ function reemplazarSaltadas(){
   pintarPill(); procesar();
 }
 function cerrarResumen(){ $('velo3').className = 'velo'; res = { subidas: 0, saltadas: [], errores: 0, fallidas: [] }; }
-// ===== actualizar este control mandando un control.html nuevo al radio =====
-function subirControl(){
-  var f = $('eCtl').files[0]; $('eCtl').value = '';
-  if (!f) return;
-  if (!/\.html?$/i.test(f.name)) { aviso('Escoge un archivo .html'); return; }
-  if (!confirm('¿Usar "' + f.name + '" como el nuevo control del radio?')) return;
-  var est = $('ctlEstado'); est.style.color = '#7fb0ff'; est.textContent = 'Enviando al radio...';
-  var x = new XMLHttpRequest(); x.open('POST', '/control_html');
-  x.onload = function(){
-    if (x.status === 200) { est.style.color = '#4ecb7a'; est.textContent = '✔ Control actualizado. Se va a recargar...'; setTimeout(function(){ location.href = '/'; }, 1500); }
-    else { est.style.color = '#ff6b6b'; est.textContent = 'No se pudo: ' + (x.responseText || ('error ' + x.status)).replace(/^ERROR:\s*/, ''); }
-  };
-  x.onerror = function(){ est.style.color = '#ff6b6b'; est.textContent = 'Se cortó la conexión WiFi. Prueba otra vez.'; };
-  x.send(f);
-}
-function volverOriginal(){
-  if (!confirm('¿Volver al control original que trae la app?')) return;
-  location.href = '/control_restaurar';
-}
 function pintarPill(){
   var p = $('pill'), activo = subiendo || cola.length;
   if (!activo) { p.style.display = 'none'; return; }

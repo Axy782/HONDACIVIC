@@ -65,6 +65,8 @@ import java.util.Set;
 import java.util.HashSet;
 
 public class MainActivity extends Activity {
+    // version de la app del radio (se muestra en el control del celular). Subirla con cada entrega.
+    static final String VERSION_RADIO = "v251";
 
     static MainActivity activo;
     private ComponentName mbCn;
@@ -198,6 +200,7 @@ public class MainActivity extends Activity {
         pintarEstadoWifi();
     }
     private void pintarEstadoWifi() {
+        try { pintarBotonControl(); } catch (Throwable t) {}
         try {
             TextView tv = (TextView) findViewById(R.id.txtWifiDir);
             if (tv == null) return;
@@ -256,6 +259,34 @@ public class MainActivity extends Activity {
             };
     }
     // Boton de Ajustes: enciende (si hace falta) y muestra el QR con la direccion
+    // icono de WiFi dibujado (Android 4.2 no tiene emoji): 3 arcos y un punto
+    private android.graphics.drawable.BitmapDrawable iconoWifi(int color) {
+        float d = getResources().getDisplayMetrics().density;
+        int S = (int) (22 * d);
+        Bitmap b = Bitmap.createBitmap(S, S, Bitmap.Config.ARGB_8888);
+        android.graphics.Canvas c = new android.graphics.Canvas(b);
+        android.graphics.Paint p = new android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG);
+        p.setColor(color); p.setStyle(android.graphics.Paint.Style.STROKE); p.setStrokeWidth(2.2f * d); p.setStrokeCap(android.graphics.Paint.Cap.ROUND);
+        float cx = S / 2f, cy = S * 0.86f;
+        for (int i = 1; i <= 3; i++) {
+            float r = S * 0.24f * i;
+            c.drawArc(new android.graphics.RectF(cx - r, cy - r, cx + r, cy + r), 225, 90, false, p);
+        }
+        p.setStyle(android.graphics.Paint.Style.FILL); c.drawCircle(cx, cy - 0.5f * d, 2.2f * d, p);
+        android.graphics.drawable.BitmapDrawable bd = new android.graphics.drawable.BitmapDrawable(getResources(), b);
+        bd.setBounds(0, 0, S, S);
+        return bd;
+    }
+    // boton "Control WiFi" en Canciones: verde si el control ya esta encendido
+    private void pintarBotonControl() {
+        try {
+            Button b = (Button) findViewById(R.id.btnControlWifi);
+            boolean on = servidor != null && servidor.activo();
+            int col = on ? 0xFF4ECB7A : accent;
+            b.setCompoundDrawables(iconoWifi(col), null, null, null);
+            b.setTextColor(on ? 0xFF4ECB7A : 0xFFF4F4F8);
+        } catch (Throwable t) {}
+    }
     private void alternarServidorWifi() {
         if (!iniciarServidorWifi()) {
             Toast.makeText(this, "No se pudo encender el control", Toast.LENGTH_LONG).show();
@@ -334,7 +365,7 @@ public class MainActivity extends Activity {
     private String ultPathIdx = null; private int ultC = -1, ultS = -1;
     private String estadoJson() throws Exception {
         org.json.JSONObject o = new org.json.JSONObject();
-        try { o.put("ctl", new java.io.File(getFilesDir(), "control_personal.html").exists() ? "personal" : "original"); } catch (Throwable t) {}
+        o.put("ver", VERSION_RADIO);
         Song s = cancionActual();
         o.put("titulo", s != null ? (s.title != null && s.title.length() > 0 ? s.title : nombreDe(s)) : "");
         o.put("artista", s != null && s.artist != null && !s.artist.equals("Desconocido") ? s.artist : "");
@@ -437,41 +468,9 @@ public class MainActivity extends Activity {
     }
     private ServidorWifi.Control crearControlRemoto() {
         return new ServidorWifi.Control() {
-            // control personal: si se mando un control.html nuevo por WiFi, se usa ese
             public String paginaControl() {
-                try {
-                    java.io.File f = new java.io.File(getFilesDir(), "control_personal.html");
-                    if (f.exists() && f.length() > 0) {
-                        java.io.FileInputStream in = new java.io.FileInputStream(f);
-                        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
-                        byte[] b = new byte[8192]; int n;
-                        while ((n = in.read(b)) > 0) bo.write(b, 0, n);
-                        in.close();
-                        return new String(bo.toByteArray(), "UTF-8");
-                    }
-                } catch (Throwable t) {}
-                return paginaOriginal();
-            }
-            public String guardarControl(byte[] html) {
-                try {
-                    String t = new String(html, "UTF-8");
-                    String low = t.toLowerCase(java.util.Locale.US);
-                    if (low.indexOf("<html") < 0 || low.indexOf("</html>") < 0) return "no es una página HTML completa";
-                    if (t.indexOf("/api/estado") < 0) return "ese HTML no es el control del radio";
-                    java.io.File tmp = new java.io.File(getFilesDir(), "control_personal.tmp");
-                    java.io.FileOutputStream fo = new java.io.FileOutputStream(tmp); fo.write(html); fo.close();
-                    java.io.File f = new java.io.File(getFilesDir(), "control_personal.html");
-                    if (f.exists()) f.delete();
-                    if (!tmp.renameTo(f)) return "no se pudo guardar";
-                    runOnUiThread(new Runnable(){ public void run(){ Toast.makeText(MainActivity.this, "Control del celular actualizado", Toast.LENGTH_SHORT).show(); } });
-                    return null;
-                } catch (Throwable e) { return "" + e; }
-            }
-            public void restaurarControl() {
-                try { new java.io.File(getFilesDir(), "control_personal.html").delete(); } catch (Throwable t) {}
-            }
-            public String paginaOriginal() {
                 if (paginaControlCache == null) {
+                    try { new java.io.File(getFilesDir(), "control_personal.html").delete(); } catch (Throwable t) {}   // ya no se usa el control mandado por WiFi
                     try {
                         java.io.InputStream in = getAssets().open("control.html");
                         java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
@@ -621,6 +620,29 @@ public class MainActivity extends Activity {
                             org.json.JSONObject o = new org.json.JSONObject(); o.put("c", k); o.put("n", cc.name); arr.put(o);
                         }
                         return arr.toString();
+                    }
+                    if (ruta.startsWith("/api/borrar_ids")) {
+                        // borrar VARIAS canciones de una vez (las que se seleccionaron en el celular)
+                        String ids = p.get("ids"); if (ids == null) ids = "";
+                        final java.util.HashSet<String> pedidos = new java.util.HashSet<String>();
+                        for (String x : ids.split(",")) if (x.trim().length() > 0) pedidos.add(x.trim());
+                        final int[] res = { 0, 0 };
+                        final java.util.concurrent.CountDownLatch fin = new java.util.concurrent.CountDownLatch(1);
+                        runOnUiThread(new Runnable(){ public void run(){
+                            try {
+                                java.util.LinkedHashMap<String, Song> porId = new java.util.LinkedHashMap<String, Song>();
+                                for (int k = 0; k < carpetas.size(); k++) {
+                                    Carpeta cc = carpetas.get(k); if (cc == null || cc.songs == null) continue;
+                                    for (Song x : cc.songs) { if (x == null || x.path == null) continue; String id = Integer.toHexString(x.path.hashCode()); if (pedidos.contains(id) && !porId.containsKey(id)) porId.put(id, x); }
+                                }
+                                for (Song x : porId.values()) { if (borrarDesdeCelular(x, false)) res[0]++; else res[1]++; }
+                                res[1] += pedidos.size() - porId.size();
+                                if (res[0] > 0) Toast.makeText(MainActivity.this, "Borradas desde el celular: " + res[0], Toast.LENGTH_SHORT).show();
+                            } catch (Throwable t) {}
+                            fin.countDown();
+                        }});
+                        try { fin.await(20, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable t) {}
+                        return "{\"ok\":true,\"borradas\":" + res[0] + ",\"fallas\":" + res[1] + "}";
                     }
                     if (ruta.startsWith("/api/borrar")) {
                         // borrar una cancion del USB desde el celular
@@ -975,6 +997,9 @@ public class MainActivity extends Activity {
 
         btnAbrirLista.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ mostrarLista(true); }});
         btnVolver.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ atrasEnLista(); }});
+        // acceso directo al control del celular: enciende el control y muestra el QR (sin entrar a Ajustes)
+        findViewById(R.id.btnControlWifi).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ alternarServidorWifi(); pintarBotonControl(); }});
+        pintarBotonControl();
         Button btnReproCarpeta = (Button) findViewById(R.id.btnReproCarpeta);
         Button btnAleatCarpeta = (Button) findViewById(R.id.btnAleatCarpeta);
         btnReproCarpeta.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ reproducirCarpeta(false); }});
@@ -3686,6 +3711,9 @@ public class MainActivity extends Activity {
         try { pintarSegCalidad(); pintarSegOrden(); } catch (Exception e) {}
         try { if (vizBg != null) vizBg.setColor(accent); } catch (Exception e) {}
         try { if (particles != null) particles.setColor(accent); } catch (Exception e) {}
+        // la version que sale en Ajustes, en el color del tema
+        try { pintarBotonControl(); } catch (Exception e) {}
+        try { TextView tv = (TextView) findViewById(R.id.txtVersionAj); tv.setText(VERSION_RADIO); tv.setTextColor(accent); tv.setTypeface(null, android.graphics.Typeface.BOLD); } catch (Exception e) {}
     }
     private void pintarSegCalidad() {
         int[] ids = { R.id.calNormal, R.id.calAlta, R.id.calMaxima };
@@ -3941,7 +3969,8 @@ public class MainActivity extends Activity {
 
     // Borra la canción que está sonando (desde la pantalla principal) y pasa a la siguiente
     // borrar desde el control del celular (sin preguntar aqui: ya pregunto el celular)
-    private boolean borrarDesdeCelular(Song s) {
+    private boolean borrarDesdeCelular(Song s) { return borrarDesdeCelular(s, true); }
+    private boolean borrarDesdeCelular(Song s, boolean avisar) {
         if (s == null || s.path == null) return false;
         Song sonando = cancionActual();
         boolean eraLaQueSuena = sonando != null && s.path.equals(sonando.path);
@@ -3970,7 +3999,7 @@ public class MainActivity extends Activity {
         } else if (sonando != null) { int ix = songs.indexOf(sonando); if (ix >= 0) posEnOrden = order.indexOf(ix); }
         try { adapter.notifyDataSetChanged(); } catch (Exception e) {}
         try { actualizarHeaderLista(); } catch (Exception e) {}
-        Toast.makeText(this, "Borrada desde el celular: " + nombreDe(s), Toast.LENGTH_SHORT).show();
+        if (avisar) Toast.makeText(this, "Borrada desde el celular: " + nombreDe(s), Toast.LENGTH_SHORT).show();
         return true;
     }
     private void borrarCancionActual() {

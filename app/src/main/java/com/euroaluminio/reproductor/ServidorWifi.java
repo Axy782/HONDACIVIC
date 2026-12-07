@@ -15,8 +15,7 @@ public class ServidorWifi {
 
     public interface Callback { void archivoRecibido(String nombre); java.io.File carpetaDestino(String nombre); java.io.File carpetaElegida(String nombreCarpeta); }
     // Control remoto desde el celular (pagina + API JSON + caratula)
-    public interface Control { String api(String ruta); byte[] caratula(); String paginaControl();
-        String paginaOriginal(); String guardarControl(byte[] html); void restaurarControl(); }
+    public interface Control { String api(String ruta); byte[] caratula(); String paginaControl(); }
     private volatile Control control;
     public void setControl(Control c) { this.control = c; }
 
@@ -74,30 +73,6 @@ public class ServidorWifi {
                 }
             }
 
-            if (metodo.equals("POST") && ruta.startsWith("/control_html") && control != null) {
-                // control nuevo (HTML) mandado desde el celular: se guarda y se usa en vez del que trae la app
-                String r;
-                if (contentLength <= 0 || contentLength > 4 * 1024 * 1024) { descartar(in, contentLength); r = "ERROR: archivo vacío o muy grande"; }
-                else {
-                    byte[] b = new byte[(int) contentLength]; int off = 0, n;
-                    while (off < b.length && (n = in.read(b, off, b.length - off)) > 0) off += n;
-                    if (off < b.length) r = "ERROR: llegó incompleto, prueba otra vez";
-                    else { String e = null; try { e = control.guardarControl(b); } catch (Throwable t) { e = "" + t; } r = (e == null) ? "OK" : ("ERROR: " + e); }
-                }
-                responder(out, r.startsWith("OK") ? "200 OK" : "400 Error", "text/plain; charset=utf-8", r);
-                out.flush(); try { s.close(); } catch (Exception e) {} return;
-            }
-            if (ruta.startsWith("/control_restaurar") && control != null) {
-                try { control.restaurarControl(); } catch (Throwable t) {}
-                responder(out, "200 OK", "text/html; charset=utf-8", "<!DOCTYPE html><meta charset='utf-8'><meta http-equiv='refresh' content='1;url=/'><body style='background:#0d0d12;color:#fff;font-family:Arial;padding:30px'>Control original restaurado. Abriendo...</body>");
-                out.flush(); try { s.close(); } catch (Exception e) {} return;
-            }
-            if (ruta.startsWith("/original") && control != null) {
-                // modo seguro: siempre el control que trae la app (por si el HTML nuevo salio malo)
-                String pag = null; try { pag = control.paginaOriginal(); } catch (Throwable t) {}
-                responder(out, "200 OK", "text/html; charset=utf-8", pag != null ? pag : paginaHtml());
-                out.flush(); try { s.close(); } catch (Exception e) {} return;
-            }
             if (metodo.equals("POST") && ruta.startsWith("/subir")) {
                 String nombre = "cancion.mp3";
                 int q = ruta.indexOf("nombre=");

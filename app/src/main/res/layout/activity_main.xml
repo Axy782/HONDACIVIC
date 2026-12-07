@@ -279,6 +279,10 @@
             <TextView android:id="@+id/count" android:layout_width="0dp" android:layout_height="wrap_content"
                 android:layout_weight="1" android:layout_marginLeft="12dp" android:text="Buscando música…"
                 android:textColor="@color/muted" android:textSize="14sp"/>
+            <Button android:id="@+id/btnControlWifi" android:layout_width="wrap_content" android:layout_height="46dp"
+                android:text="Control WiFi" android:textColor="@color/text" android:textStyle="bold" android:textSize="13sp"
+                android:background="@drawable/card_boton" android:paddingLeft="12dp" android:paddingRight="14dp"
+                android:drawablePadding="8dp" android:layout_marginRight="6dp"/>
             <Button android:id="@+id/btnReproCarpeta" android:layout_width="wrap_content" android:layout_height="46dp"
                 android:text="Reproducir" android:textColor="@color/accent" android:textStyle="bold" android:textSize="13sp"
                 android:background="@color/surface" android:visibility="gone"/>
@@ -344,8 +348,8 @@
                 android:background="@drawable/card_boton" android:paddingLeft="16dp" android:paddingRight="16dp"/>
             <TextView android:id="@+id/tituloAjustes" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                 android:layout_marginLeft="14dp" android:text="Configuraci&#243;n" android:textColor="@color/text" android:textSize="19sp" android:textStyle="bold"/>
-            <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="v247" android:textColor="@color/muted" android:textSize="13sp"/>
+            <TextView android:id="@+id/txtVersionAj" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                android:text="v251" android:textColor="@color/muted" android:textSize="13sp"/>
         </LinearLayout>
 
         <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
