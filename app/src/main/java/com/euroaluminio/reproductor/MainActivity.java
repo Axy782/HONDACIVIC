@@ -66,7 +66,7 @@ import java.util.HashSet;
 
 public class MainActivity extends Activity {
     // version de la app del radio (se muestra en el control del celular). Subirla con cada entrega.
-    static final String VERSION_RADIO = "v251";
+    static final String VERSION_RADIO = "v254";
 
     static MainActivity activo;
     private ComponentName mbCn;
@@ -210,6 +210,43 @@ public class MainActivity extends Activity {
                                   : "Encendido. Conecta el radio al hotspot del celular para ver la dirección.");
         } catch (Exception e) {}
     }
+    // ===== Actualizacion por control remoto: llega un APK, se compara la version y se pregunta =====
+    private void revisarActualizacion(final java.io.File apk) {
+        if (apk == null || !apk.exists()) return;
+        android.content.pm.PackageManager pm = getPackageManager();
+        android.content.pm.PackageInfo nuevo = null, actual = null;
+        try { nuevo = pm.getPackageArchiveInfo(apk.getAbsolutePath(), 0); } catch (Throwable t) {}
+        if (nuevo == null) { Toast.makeText(this, "El APK recibido está dañado o incompleto", Toast.LENGTH_LONG).show(); return; }
+        if (!getPackageName().equals(nuevo.packageName)) return;   // es otra app: solo se guarda en Archivos
+        try { actual = pm.getPackageInfo(getPackageName(), 0); } catch (Throwable t) {}
+        int vNuevo = nuevo.versionCode, vActual = (actual != null) ? actual.versionCode : 0;
+        String nomNuevo = (nuevo.versionName != null) ? nuevo.versionName : ("v" + vNuevo);
+        if (vNuevo == vActual) { Toast.makeText(this, "Ese APK es la misma versión que ya tienes (" + VERSION_RADIO + ")", Toast.LENGTH_LONG).show(); return; }
+        String msg = (vNuevo > vActual)
+            ? "Llegó una actualización del radio.\n\nVersión instalada: " + VERSION_RADIO + "\nVersión nueva: " + nomNuevo + "\n\n¿Quieres instalarla ahora?"
+            : "Llegó una versión MÁS VIEJA del radio.\n\nVersión instalada: " + VERSION_RADIO + "\nVersión recibida: " + nomNuevo + "\n\nAndroid no deja bajar de versión sin desinstalar. ¿Intentar instalarla igual?";
+        try {
+            new AlertDialog.Builder(this)
+                .setTitle(vNuevo > vActual ? "Nueva actualización" : "Versión anterior")
+                .setMessage(msg)
+                .setPositiveButton("Instalar", new android.content.DialogInterface.OnClickListener() {
+                    public void onClick(android.content.DialogInterface d, int w) { instalarApk(apk); } })
+                .setNegativeButton("Ahora no", null)
+                .show();
+        } catch (Throwable t) {}
+    }
+    private void instalarApk(java.io.File apk) {
+        try {
+            apk.setReadable(true, false);   // el instalador de Android tiene que poder leerlo
+            try { android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder().build()); } catch (Throwable t) {}
+            android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.fromFile(apk), "application/vnd.android.package-archive");
+            i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Throwable t) {
+            Toast.makeText(this, "No se pudo abrir el instalador: " + t.getMessage() + "\nActiva 'Orígenes desconocidos' en Ajustes de Android › Seguridad", Toast.LENGTH_LONG).show();
+        }
+    }
     private ServidorWifi.Callback crearCallbackWifi() {
         return new ServidorWifi.Callback() {
                 public java.io.File carpetaDestino(String nombre) {
@@ -254,6 +291,10 @@ public class MainActivity extends Activity {
                     runOnUiThread(new Runnable() { public void run() {
                         Toast.makeText(MainActivity.this, "Recibido: " + nom, Toast.LENGTH_SHORT).show();
                         if (!noMusica) escanearMusica();   // solo re-escanear si es musica/video
+                        // si llego un APK del radio, ver si es una version nueva y preguntar si se instala
+                        if (nom.toLowerCase(java.util.Locale.US).endsWith(".apk")) {
+                            try { revisarActualizacion(new java.io.File(carpetaArchivos(), nom)); } catch (Throwable t) {}
+                        }
                     }});
                 }
             };

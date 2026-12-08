@@ -2,6 +2,11 @@ plugins {
     id 'com.android.application'
 }
 
+// La version sale sola de VERSION_RADIO en MainActivity.java ("v253" -> versionCode 253)
+def textoMain = file('src/main/java/com/euroaluminio/reproductor/MainActivity.java').text
+def mVer = (textoMain =~ /VERSION_RADIO\s*=\s*"v(\d+)"/)
+def numVersion = mVer.find() ? mVer.group(1).toInteger() : 1
+
 android {
     namespace 'com.euroaluminio.reproductor'
     compileSdk 34
@@ -10,12 +15,26 @@ android {
         applicationId "com.euroaluminio.reproductor"
         minSdk 16
         targetSdk 34
-        versionCode 1
-        versionName "1.0"
+        versionCode numVersion
+        versionName "v" + numVersion
+    }
+
+    // Clave FIJA: todos los APK salen firmados igual, asi el radio acepta actualizar encima
+    signingConfigs {
+        jfv {
+            storeFile file('jfv.keystore')
+            storePassword 'jfvradio2026'
+            keyAlias 'jfv'
+            keyPassword 'jfvradio2026'
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.jfv
+        }
         release {
+            signingConfig signingConfigs.jfv
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
