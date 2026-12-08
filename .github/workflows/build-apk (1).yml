@@ -1,0 +1,93 @@
+name: Compilar APK
+
+# Sirve de las DOS formas:
+#  - DESDE LA PC: subes los archivos sueltos del proyecto (app/, settings.gradle, etc.).
+#    Se compila ese codigo.
+#  - DESDE EL CELULAR: subes ReproductorNATIVO_vNNN.zip con "Add file > Upload files".
+#    Se descomprime y se compila ese ZIP.
+# Regla: si en esta subida viene un ZIP nuevo, se usa el ZIP. Si no, se usa el codigo suelto.
+# El APK sale con el nombre de la version: ReproductorJFV_vNNN.apk
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Descargar el codigo
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Ver si se subio un ZIP (celular) o codigo suelto (PC)
+        id: zip
+        run: |
+          # ZIP que vino en ESTA subida (si hay)
+          ZIP=$(git diff --name-only HEAD~1 HEAD 2>/dev/null | grep -E '^ReproductorNATIVO_v[0-9]+\.zip$' | sort -V | tail -n 1 || true)
+          # si no hay codigo suelto en el repositorio, usar el ZIP mas nuevo que exista
+          if [ -z "$ZIP" ] && [ ! -f app/build.gradle ]; then
+            ZIP=$(ls -1 ReproductorNATIVO_v*.zip 2>/dev/null | sort -V | tail -n 1 || true)
+          fi
+          if [ -n "$ZIP" ]; then
+            echo "Subida desde el CELULAR: usando $ZIP"
+            rm -rf /tmp/fuente && mkdir -p /tmp/fuente
+            unzip -q "$ZIP" -d /tmp/fuente
+            DIR=$(dirname "$(find /tmp/fuente -maxdepth 3 -name settings.gradle | head -n 1)")
+          else
+            echo "Subida desde la PC: se compila el codigo suelto del repositorio"
+            DIR="$GITHUB_WORKSPACE"
+          fi
+          # la version sale de VERSION_RADIO en MainActivity.java
+          VER=$(grep -ho 'VERSION_RADIO = "v[0-9]*"' "$DIR"/app/src/main/java/com/euroaluminio/reproductor/MainActivity.java | grep -o 'v[0-9]*' | head -n 1)
+          [ -z "$VER" ] && VER="build${{ github.run_number }}"
+          echo "Version: $VER"
+          echo "dir=$DIR" >> "$GITHUB_OUTPUT"
+          echo "ver=$VER" >> "$GITHUB_OUTPUT"
+
+      - name: Preparar Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Preparar Android SDK (cmdline-tools estable)
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+          cmdline-tools-version: '11076708'
+
+      - name: Instalar componentes SDK y aceptar licencias
+        run: |
+          yes | sdkmanager --licenses > /dev/null 2>&1 || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Instalar Gradle 8.2
+        uses: gradle/actions/setup-gradle@v3
+        with:
+          gradle-version: '8.2'
+
+      - name: Compilar APK (debug)
+        working-directory: ${{ steps.zip.outputs.dir }}
+        run: |
+          # si Maven Central contesta "429 Too Many Requests", espera y vuelve a intentar (hasta 3 veces)
+          for i in 1 2 3; do
+            if gradle assembleDebug --no-daemon --stacktrace; then exit 0; fi
+            echo "Fallo el intento $i; esperando 45 segundos para reintentar..."; sleep 45
+          done
+          exit 1
+
+      - name: Ponerle nombre al APK
+        run: cp "${{ steps.zip.outputs.dir }}/app/build/outputs/apk/debug/app-debug.apk" "ReproductorJFV_${{ steps.zip.outputs.ver }}.apk"
+
+      - name: Publicar en Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.zip.outputs.ver }}-${{ github.run_number }}
+          name: Reproductor JFV ${{ steps.zip.outputs.ver }}
+          files: ReproductorJFV_${{ steps.zip.outputs.ver }}.apk
