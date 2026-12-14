@@ -188,6 +188,7 @@
             android:paddingBottom="4dp">
 
             <LinearLayout
+                android:id="@+id/filaPanel"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
@@ -195,6 +196,7 @@
 
                 <!-- IZQUIERDA: controles (iconos blancos) -->
                 <LinearLayout
+                    android:id="@+id/panelCtl"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -216,6 +218,7 @@
 
                 <!-- DERECHA: info + acciones -->
                 <LinearLayout
+                    android:id="@+id/panelInfo"
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
@@ -349,13 +352,31 @@
             <TextView android:id="@+id/tituloAjustes" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
                 android:layout_marginLeft="14dp" android:text="Configuraci&#243;n" android:textColor="@color/text" android:textSize="19sp" android:textStyle="bold"/>
             <TextView android:id="@+id/txtVersionAj" android:layout_width="wrap_content" android:layout_height="wrap_content"
-                android:text="v254" android:textColor="@color/muted" android:textSize="13sp"/>
+                android:text="v261" android:textColor="@color/muted" android:textSize="13sp"/>
         </LinearLayout>
 
         <ScrollView android:layout_width="match_parent" android:layout_height="0dp" android:layout_weight="1"
             android:padding="14dp" android:clipToPadding="false">
             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                 <LinearLayout android:id="@+id/menuAjustes" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                <!-- MODO DE ESTA APP: reproductor o control remoto -->
+                <LinearLayout android:id="@+id/filaModoApp" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="vertical" android:background="@drawable/card_ajuste" android:padding="14dp" android:layout_marginBottom="12dp">
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+                        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="Modo de esta app"
+                            android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/txtModoActivo" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Activo"
+                            android:textColor="#7EE2A4" android:textSize="12sp" android:paddingLeft="10dp" android:paddingRight="10dp" android:paddingTop="3dp" android:paddingBottom="3dp" android:background="#22173A26"/>
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="10dp">
+                        <Button android:id="@+id/btnModoRep" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginRight="5dp"
+                            android:text="&#9834;  Reproductor" android:textSize="15sp" android:textStyle="bold" android:background="@drawable/card_boton_accent" android:textColor="@color/text"/>
+                        <Button android:id="@+id/btnModoCtl" android:layout_width="0dp" android:layout_height="54dp" android:layout_weight="1" android:layout_marginLeft="5dp"
+                            android:text="&#8644;  Control remoto" android:textSize="15sp" android:textStyle="bold" android:background="@drawable/card_boton_accent" android:textColor="@color/text"/>
+                    </LinearLayout>
+                    <TextView android:id="@+id/txtModoApp" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp"
+                        android:text="" android:textColor="@color/muted" android:textSize="13sp"/>
+                </LinearLayout>
                 <LinearLayout android:id="@+id/filaMusica" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/card_ajuste"
                     android:padding="14dp" android:layout_marginBottom="12dp" android:clickable="true" android:focusable="true">
@@ -406,10 +427,55 @@
                     <TextView android:layout_width="52dp" android:layout_height="52dp" android:text="&#8645;" android:gravity="center"
                         android:textColor="@color/accent" android:textSize="24sp" android:background="@drawable/card_boton_accent"/>
                     <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginLeft="14dp">
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Celular por WiFi" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold"/>
-                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Control remoto y enviar archivos" android:textColor="@color/muted" android:textSize="13sp"/>
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Conexi&#243;n con el celular" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/txtFilaWifi" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Control remoto y enviar archivos" android:textColor="@color/muted" android:textSize="13sp"/>
                     </LinearLayout>
                     <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="&#8250;" android:textColor="@color/muted" android:textSize="26sp" android:paddingRight="6dp"/>
+                </LinearLayout>
+                <!-- Solo en el CELULAR: vincular con el radio del carro -->
+                <LinearLayout android:id="@+id/filaRadioCel" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/card_ajuste"
+                    android:padding="14dp" android:layout_marginBottom="12dp" android:clickable="true" android:focusable="true" android:visibility="gone">
+                    <TextView android:layout_width="52dp" android:layout_height="52dp" android:text="&#8645;" android:gravity="center"
+                        android:textColor="@color/accent" android:textSize="24sp" android:background="@drawable/card_boton_accent"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginLeft="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Radio del carro" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/txtRadioCel" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Vincular, sincronizar listas y actualizar" android:textColor="@color/muted" android:textSize="14sp"/>
+                    </LinearLayout>
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="&#8250;" android:textColor="@color/muted" android:textSize="26sp" android:paddingRight="4dp"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/filaReconectar" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/card_ajuste"
+                    android:padding="14dp" android:layout_marginBottom="12dp" android:clickable="true" android:focusable="true" android:visibility="gone">
+                    <TextView android:layout_width="52dp" android:layout_height="52dp" android:text="&#8635;" android:gravity="center"
+                        android:textColor="@color/accent" android:textSize="24sp" android:background="@drawable/card_boton_accent"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginLeft="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Reconectar solo" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/txtReconectar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Al volver el WiFi, sin preguntar" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <CheckBox android:id="@+id/chkReconectar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:focusable="false" android:clickable="false"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/filaVersiones" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/card_ajuste"
+                    android:padding="14dp" android:layout_marginBottom="12dp" android:clickable="true" android:focusable="true" android:visibility="gone">
+                    <TextView android:layout_width="52dp" android:layout_height="52dp" android:text="&#8681;" android:gravity="center"
+                        android:textColor="@color/accent" android:textSize="24sp" android:background="@drawable/card_boton_accent"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginLeft="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Versiones" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/txtVersiones" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Radio y celular" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="&#8250;" android:textColor="@color/muted" android:textSize="26sp" android:paddingRight="4dp"/>
+                </LinearLayout>
+                <LinearLayout android:id="@+id/filaDesenlazar" android:layout_width="match_parent" android:layout_height="wrap_content"
+                    android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/card_ajuste"
+                    android:padding="14dp" android:layout_marginBottom="12dp" android:clickable="true" android:focusable="true" android:visibility="gone">
+                    <TextView android:layout_width="52dp" android:layout_height="52dp" android:text="&#10005;" android:gravity="center"
+                        android:textColor="@color/accent" android:textSize="24sp" android:background="@drawable/card_boton_accent"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginLeft="14dp">
+                        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Desenlazar radio" android:textColor="@color/text" android:textSize="18sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/txtDesenlazar" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Olvidar este radio" android:textColor="@color/muted" android:textSize="13sp"/>
+                    </LinearLayout>
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="&#8250;" android:textColor="@color/muted" android:textSize="26sp" android:paddingRight="4dp"/>
                 </LinearLayout>
                 <LinearLayout android:id="@+id/filaGuia" android:layout_width="match_parent" android:layout_height="wrap_content"
                     android:orientation="horizontal" android:gravity="center_vertical" android:background="@drawable/card_ajuste"
@@ -561,25 +627,43 @@
                 </LinearLayout>
 
                 <LinearLayout android:id="@+id/secWifi" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical" android:visibility="gone">
-<!-- ===== TARJETA: EXTRAS ===== -->
+<!-- ===== CONEXION CON EL CELULAR ===== -->
                 <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
-                    android:text="EXTRAS" android:textColor="@color/accent" android:textSize="13sp" android:textStyle="bold"
+                    android:text="CONEXI&#211;N CON EL CELULAR" android:textColor="@color/accent" android:textSize="13sp" android:textStyle="bold"
                     android:letterSpacing="0.1" android:paddingLeft="4dp" android:paddingTop="22dp" android:paddingBottom="10dp"/>
-                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content"
-                    android:orientation="vertical" android:background="@drawable/card_ajuste" android:padding="16dp">
-                    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
-                        <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
-                            <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:text="Encender solo al abrir la app" android:textColor="@color/text" android:textSize="16sp" android:textStyle="bold"/>
-                            <TextView android:id="@+id/txtWifiDir" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="" android:textColor="@color/accent" android:textSize="13sp" android:paddingTop="2dp"/>
-                        </LinearLayout>
-                        <CheckBox android:id="@+id/chkWifiAuto" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+                <!-- estado + interruptor -->
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+                    android:gravity="center_vertical" android:background="@drawable/card_ajuste" android:padding="16dp">
+                    <TextView android:id="@+id/icoWifiEstado" android:layout_width="44dp" android:layout_height="44dp" android:gravity="center"
+                        android:text="&#9679;" android:textSize="22sp" android:textColor="#4ECB7A" android:background="@drawable/card_boton_accent"/>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical" android:layout_marginLeft="14dp">
+                        <TextView android:id="@+id/txtWifiEstado" android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="Control WiFi" android:textColor="@color/text" android:textSize="17sp" android:textStyle="bold"/>
+                        <TextView android:id="@+id/txtWifiDir" android:layout_width="match_parent" android:layout_height="wrap_content"
+                            android:text="" android:textColor="@color/muted" android:textSize="13sp" android:layout_marginTop="2dp"/>
                     </LinearLayout>
-                    <View android:layout_width="match_parent" android:layout_height="1dp" android:background="#1AFFFFFF" android:layout_marginTop="12dp" android:layout_marginBottom="12dp"/>
-                    <Button android:id="@+id/btnWifi" android:layout_width="match_parent" android:layout_height="52dp"
-                        android:text="Ver dirección y QR del control" android:textColor="@color/accent" android:textStyle="bold" android:background="@drawable/card_boton_accent"/>
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-                        android:text="Conecta el radio al hotspot del celular y abre la direcci&#243;n en el navegador del celular. Desde ah&#237; cambias canciones, carpetas, volumen, adelantas la canci&#243;n y env&#237;as archivos." android:textColor="@color/muted" android:textSize="12sp" android:paddingTop="6dp"/>
+                    <Switch android:id="@+id/swWifi" android:layout_width="wrap_content" android:layout_height="wrap_content"
+                        android:textOn="SÍ" android:textOff="NO"/>
                 </LinearLayout>
+                <!-- los dos QR -->
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:layout_marginTop="10dp">
+                    <Button android:id="@+id/btnWifi" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1"
+                        android:text="QR del control" android:textColor="@color/accent" android:textStyle="bold" android:textSize="15sp"
+                        android:background="@drawable/card_boton_accent" android:layout_marginRight="5dp"/>
+                    <Button android:id="@+id/btnWifiApp" android:layout_width="0dp" android:layout_height="64dp" android:layout_weight="1"
+                        android:text="QR instalar app" android:textColor="@color/accent" android:textStyle="bold" android:textSize="15sp"
+                        android:background="@drawable/card_boton_accent" android:layout_marginLeft="5dp"/>
+                </LinearLayout>
+                <!-- encender solo -->
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal"
+                    android:gravity="center_vertical" android:background="@drawable/card_ajuste" android:padding="16dp" android:layout_marginTop="10dp">
+                    <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1"
+                        android:text="Encender solo al abrir el radio" android:textColor="@color/text" android:textSize="16sp"/>
+                    <CheckBox android:id="@+id/chkWifiAuto" android:layout_width="wrap_content" android:layout_height="wrap_content"/>
+                </LinearLayout>
+                <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:paddingLeft="4dp" android:paddingTop="10dp"
+                    android:text="Conecta el radio al hotspot del celular. Con el QR del control manejas el radio desde el navegador (Android o iPhone). Con el QR instalar app, el radio le pasa la app al celular Android por WiFi y despu&#233;s se conecta sola."
+                    android:textColor="@color/muted" android:textSize="13sp"/>
                 </LinearLayout>
 
                 <View android:layout_width="match_parent" android:layout_height="20dp"/>

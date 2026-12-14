@@ -614,6 +614,63 @@ function pintarPill(){
   p.textContent = 'Subiendo ' + Math.min(hechas + 1, totalCola) + ' de ' + totalCola + ' · ' + pctActual + '%';
   p.style.display = tab === 'e' ? 'none' : 'block';
 }
+// ===== seleccionar varias canciones para borrar =====
+var modoSel = false, pulsoT = null, pulsoFila = null, recienPulso = false;
+function filasSel(){ return document.querySelectorAll('#lista .item[data-id]'); }
+function entrarSel(){ modoSel = true; $('lista').className = 'lista sel'; $('barSel').className = 'ver'; contarSel(); }
+function salirSel(){
+  modoSel = false; $('lista').className = 'lista'; $('barSel').className = '';
+  var f = document.querySelectorAll('#lista .item.marcada'); for (var i = 0; i < f.length; i++) f[i].classList.remove('marcada');
+}
+function contarSel(){ var n = document.querySelectorAll('#lista .item.marcada').length; $('selCnt').textContent = n + (n === 1 ? ' seleccionada' : ' seleccionadas'); }
+function selTodas(){
+  var f = filasSel(), todas = true; for (var i = 0; i < f.length; i++) if (!f[i].classList.contains('marcada')) todas = false;
+  for (var j = 0; j < f.length; j++) { if (todas) f[j].classList.remove('marcada'); else f[j].classList.add('marcada'); }
+  contarSel();
+}
+function borrarSel(){
+  var f = document.querySelectorAll('#lista .item.marcada'), ids = [];
+  for (var i = 0; i < f.length; i++) { var id = f[i].getAttribute('data-id'); if (id) ids.push(id); }
+  if (!ids.length) { aviso('Marca las canciones que quieres borrar'); return; }
+  if (!confirm('¿Borrar ' + ids.length + (ids.length === 1 ? ' canción' : ' canciones') + ' de la memoria USB?\n\nNo se puede deshacer.')) return;
+  aviso('Borrando ' + ids.length + '...');
+  pedir('/api/borrar_ids?ids=' + encodeURIComponent(ids.join(',')), function(r){
+    if (r && r.ok) {
+      aviso('Borradas: ' + r.borradas + (r.fallas ? ' · no se pudieron: ' + r.fallas : ''));
+      salirSel();
+      if (tab === 'c' && ultimaAbierta) abrir(ultimaAbierta.c, ultimaAbierta.el); else if (tab === 'c') verCarpetas(); else recargarLista();
+    } else aviso('No se pudo borrar');
+  });
+}
+(function(){
+  var L = $('lista');
+  // en modo seleccion, tocar una cancion la marca (no la pone a sonar)
+  L.addEventListener('click', function(e){
+    if (recienPulso) { recienPulso = false; e.stopPropagation(); e.preventDefault(); return; }
+    if (!modoSel) return;
+    var it = e.target.closest ? e.target.closest('.item[data-id]') : null;
+    if (!it) return;
+    e.stopPropagation(); e.preventDefault();
+    it.classList.toggle('marcada'); contarSel();
+  }, true);
+  // mantener presionada una cancion: entra a seleccionar y la marca
+  function quitar(){ if (pulsoT) { clearTimeout(pulsoT); pulsoT = null; } }
+  L.addEventListener('touchstart', function(e){
+    var it = e.target.closest ? e.target.closest('.item[data-id]') : null; if (!it || modoSel) return;
+    quitar(); pulsoFila = it;
+    pulsoT = setTimeout(function(){ pulsoT = null; recienPulso = true; entrarSel(); pulsoFila.classList.add('marcada'); contarSel(); try { navigator.vibrate && navigator.vibrate(30); } catch(x){} }, 550);
+  }, { passive: true });
+  L.addEventListener('touchmove', quitar, { passive: true });
+  L.addEventListener('touchend', function(){ quitar(); setTimeout(function(){ recienPulso = false; }, 400); }, { passive: true });
+  L.addEventListener('contextmenu', function(e){ if (e.target.closest && e.target.closest('.item[data-id]')) e.preventDefault(); });
+  // el boton "Seleccionar varias" sale solo cuando la lista tiene canciones; al cambiar de lista se sale del modo
+  var obs = new MutationObserver(function(){
+    var hay = filasSel().length > 0;
+    $('herrSel').style.display = (hay && tab !== 'e') ? 'flex' : 'none';
+    if (modoSel && !document.querySelector('#lista .item.marcada') && !hay) salirSel();
+  });
+  obs.observe(L, { childList: true });
+})();
 window.addEventListener('beforeunload', function(e){ if (subiendo || cola.length) { e.preventDefault(); e.returnValue = 'Se están subiendo canciones al radio'; return e.returnValue; } });
 estado();
 if (location.pathname.indexOf('/enviar') === 0 || location.hash === '#enviar') verTab('e'); else verCarpetas();

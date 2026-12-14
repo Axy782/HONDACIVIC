@@ -15,8 +15,11 @@ public class ServidorWifi {
 
     public interface Callback { void archivoRecibido(String nombre); java.io.File carpetaDestino(String nombre); java.io.File carpetaElegida(String nombreCarpeta); }
     // Control remoto desde el celular (pagina + API JSON + caratula)
-    public interface Control { String api(String ruta); byte[] caratula(); String paginaControl(); }
+    public interface Control { String api(String ruta); byte[] caratula(); String paginaControl(); String apiPost(String ruta, String cuerpo); }
     private volatile Control control;
+    // la app instalada (para pasarla a los celulares por QR) y su nombre al descargarla
+    public static volatile File apkPropio = null;
+    public static volatile String nombreApk = "ReproductorJFV.apk";
     public void setControl(Control c) { this.control = c; }
 
     private final Callback cb;
@@ -63,6 +66,7 @@ public class ServidorWifi {
             String ruta = partes.length > 1 ? partes[1] : "/";
 
             long contentLength = 0;
+            String agente = "";
             String l;
             while ((l = leerLinea(in)) != null && l.length() > 0) {
                 int c = l.indexOf(':');
@@ -70,9 +74,29 @@ public class ServidorWifi {
                     String k = l.substring(0, c).trim().toLowerCase();
                     String v = l.substring(c + 1).trim();
                     if (k.equals("content-length")) { try { contentLength = Long.parseLong(v); } catch (Exception e) {} }
+                    if (k.equals("user-agent")) agente = v.toLowerCase();
                 }
             }
 
+            if (ruta.startsWith("/app.apk")) {
+                // el celular descarga la app desde el radio (QR "Instalar app")
+                File f = apkPropio;
+                if (f == null || !f.exists()) { responder(out, "404 Not Found", "text/plain; charset=utf-8", "La app no está disponible"); out.flush(); s.close(); return; }
+                String cab = "HTTP/1.1 200 OK\r\nContent-Type: application/vnd.android.package-archive\r\nContent-Length: " + f.length()
+                    + "\r\nContent-Disposition: attachment; filename=\"" + nombreApk + "\"\r\nConnection: close\r\n\r\n";
+                out.write(cab.getBytes("UTF-8"));
+                java.io.FileInputStream fi = new java.io.FileInputStream(f);
+                byte[] b = new byte[65536]; int n;
+                try { while ((n = fi.read(b)) > 0) out.write(b, 0, n); } finally { try { fi.close(); } catch (Exception e) {} }
+                out.flush(); s.close(); return;
+            }
+            if (ruta.startsWith("/instalar")) {
+                // iPhone / iPad / Mac no instalan APK: van directo al control normal
+                boolean apple = agente.indexOf("iphone") >= 0 || agente.indexOf("ipad") >= 0 || agente.indexOf("macintosh") >= 0;
+                if (apple) { out.write("HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".getBytes("UTF-8")); out.flush(); s.close(); return; }
+                responder(out, "200 OK", "text/html; charset=utf-8", paginaInstalar());
+                out.flush(); s.close(); return;
+            }
             if (metodo.equals("POST") && ruta.startsWith("/subir")) {
                 String nombre = "cancion.mp3";
                 int q = ruta.indexOf("nombre=");
@@ -165,6 +189,15 @@ public class ServidorWifi {
                 File f = (dir != null) ? new File(dir, nom) : null;
                 boolean hay = f != null && f.exists() && f.length() > 0;
                 responder(out, "200 OK", "application/json; charset=utf-8", "{\"existe\":" + hay + ",\"tam\":" + (hay ? f.length() : 0) + ",\"usb\":" + (dir != null) + "}");
+            } else if (metodo.equals("POST") && ruta.startsWith("/api/") && control != null) {
+                // el celular manda datos (sincronizar listas): se lee el cuerpo completo
+                int len = (int) Math.max(0, Math.min(contentLength, 8L * 1024 * 1024));
+                byte[] b = new byte[len]; int lei = 0, n;
+                while (lei < len && (n = in.read(b, lei, len - lei)) > 0) lei += n;
+                String json;
+                try { json = control.apiPost(ruta, new String(b, 0, lei, "UTF-8")); } catch (Throwable t) { json = "{\"ok\":false,\"error\":\"" + String.valueOf(t).replace("\"", "'") + "\"}"; }
+                if (json == null) json = "{}";
+                responder(out, "200 OK", "application/json; charset=utf-8", json);
             } else if (ruta.startsWith("/api/") && control != null) {
                 String json;
                 try { json = control.api(ruta); } catch (Throwable t) { json = "{\"error\":\"" + t + "\"}"; }
@@ -250,6 +283,18 @@ public class ServidorWifi {
         try { if (cb != null && carpetaPedida != null && carpetaPedida.trim().length() > 0 && esMusica) dir = cb.carpetaElegida(carpetaPedida.trim()); } catch (Throwable t) {}
         try { if (dir == null && cb != null) dir = cb.carpetaDestino(nombre); } catch (Throwable t) {}
         return dir;
+    }
+    private String paginaInstalar() {
+        long mb = 0; try { if (apkPropio != null) mb = Math.max(1, apkPropio.length() / (1024 * 1024)); } catch (Exception e) {}
+        return "<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'>"
+            + "<title>Instalar Sonido JFV</title><style>body{margin:0;background:#0b0b10;color:#f4f4f8;font-family:sans-serif;text-align:center;padding:28px 20px}"
+            + "h1{font-size:22px;margin:10px 0 6px}p{color:#9a9aa8;font-size:15px;line-height:1.45}"
+            + "a.b{display:block;margin:18px auto;max-width:360px;padding:18px;border-radius:16px;font-weight:bold;font-size:18px;text-decoration:none}"
+            + ".p{background:#FFB020;color:#111}.s{background:#1c1c26;color:#FFB020;border:1px solid #FFB02066}ol{text-align:left;max-width:360px;margin:16px auto;color:#b8b8c6;font-size:14px;line-height:1.6}</style></head><body>"
+            + "<h1>Sonido JFV en tu celular</h1><p>Instala la app una sola vez. Después, cada vez que la abras con el radio en el mismo WiFi, se conecta sola.</p>"
+            + "<a class='b p' href='/app.apk'>Descargar la app (Android, " + mb + " MB)</a>"
+            + "<ol><li>Toca Descargar y luego Abrir.</li><li>Si Android lo pide, permite instalar desde esta fuente.</li><li>Toca Instalar y abre la app.</li></ol>"
+            + "<a class='b s' href='/'>Usar el control sin instalar</a></body></html>";
     }
     private String urldecode(String s) {
         try { return java.net.URLDecoder.decode(s, "UTF-8"); } catch (Exception e) { return s; }

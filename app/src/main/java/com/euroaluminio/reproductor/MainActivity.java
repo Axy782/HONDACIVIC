@@ -66,7 +66,11 @@ import java.util.HashSet;
 
 public class MainActivity extends Activity {
     // version de la app del radio (se muestra en el control del celular). Subirla con cada entrega.
-    static final String VERSION_RADIO = "v254";
+    static final String VERSION_RADIO = "v261";
+    // true en el CELULAR (Android 6 o mas nuevo); el radio del carro es Android 4.2 -> false
+    static boolean esCelular = false;
+    // MODO DE LA APP: true = control remoto del radio del carro; false = radio normal (pone su propia musica)
+    static boolean modoControl = false;
 
     static MainActivity activo;
     private ComponentName mbCn;
@@ -199,17 +203,891 @@ public class MainActivity extends Activity {
         soltarCandadosWifi();
         pintarEstadoWifi();
     }
+    private boolean pintandoWifi = false;
     private void pintarEstadoWifi() {
         try { pintarBotonControl(); } catch (Throwable t) {}
         try {
             TextView tv = (TextView) findViewById(R.id.txtWifiDir);
+            TextView te = (TextView) findViewById(R.id.txtWifiEstado);
+            TextView ic = (TextView) findViewById(R.id.icoWifiEstado);
+            android.widget.CompoundButton sw = (android.widget.CompoundButton) findViewById(R.id.swWifi);
             if (tv == null) return;
-            if (servidor == null || !servidor.activo()) { tv.setText("Control apagado"); return; }
+            boolean on = servidor != null && servidor.activo();
+            pintandoWifi = true; try { if (sw != null) sw.setChecked(on); } finally { pintandoWifi = false; }
+            if (te != null) te.setText(on ? "Control WiFi encendido" : "Control WiFi apagado");
+            if (ic != null) ic.setTextColor(on ? 0xFF4ECB7A : 0xFF6A6A78);
+            if (!on) { tv.setText("Enciéndelo para conectar el celular"); return; }
             String ip = ipWifi();
-            tv.setText(ip != null ? ("Encendido: http://" + ip + ":" + servidor.puerto)
-                                  : "Encendido. Conecta el radio al hotspot del celular para ver la dirección.");
+            if (ip == null) { tv.setText("Conecta el radio al hotspot del celular"); return; }
+            boolean cel = System.currentTimeMillis() - ultimoContactoCel < 15000;
+            tv.setText(ip + "  ·  " + (cel ? "celular conectado" : "ningún celular conectado"));
+            try { ((TextView) findViewById(R.id.txtFilaWifi)).setText("Encendido · " + (cel ? "celular enlazado" : "esperando celular")); } catch (Throwable x) {}
         } catch (Exception e) {}
     }
+    // Muestra UN solo QR grande: el del control (navegador) o el de instalar la app (Android)
+    private void mostrarQrUnico(boolean instalar) {
+        if (!iniciarServidorWifi()) { Toast.makeText(this, "No se pudo encender el control", Toast.LENGTH_LONG).show(); return; }
+        String ip = ipWifi();
+        if (ip == null) { mensaje("Sin WiFi", "El radio todavía no está conectado a una red WiFi. Prende el hotspot del celular, conecta el radio a esa red y vuelve a tocar el botón."); return; }
+        String url = "http://" + ip + ":" + servidor.puerto + (instalar ? "/instalar" : "");
+        float dens = getResources().getDisplayMetrics().density;
+        LinearLayout ly = new LinearLayout(this); ly.setOrientation(LinearLayout.HORIZONTAL); ly.setGravity(Gravity.CENTER_VERTICAL);
+        int pad = (int) (16 * dens); ly.setPadding(pad, pad, pad, pad);
+        ImageView iv = new ImageView(this); Bitmap qr = generarQR(url, 500); if (qr != null) iv.setImageBitmap(qr);
+        int qs = (int) (210 * dens); ly.addView(iv, new LinearLayout.LayoutParams(qs, qs));
+        LinearLayout tx = new LinearLayout(this); tx.setOrientation(LinearLayout.VERTICAL); tx.setPadding(pad, 0, 0, 0);
+        TextView t1 = new TextView(this); t1.setTextColor(0xFFF4F4F8); t1.setTextSize(15);
+        t1.setText(instalar ? "Escanéalo con la cámara del celular Android.\n\nEl radio le pasa la app por WiFi. Tocas Instalar y listo: después, cada vez que la abras, se conecta sola.\n\nEn iPhone este QR abre el control."
+                            : "Escanéalo con la cámara del celular (Android o iPhone).\n\nSe abre el control en el navegador: cambias canciones, volumen y envías música.");
+        TextView t2 = new TextView(this); t2.setTextColor(accent); t2.setTextSize(17); t2.setTypeface(null, android.graphics.Typeface.BOLD); t2.setPadding(0, (int) (12 * dens), 0, 0);
+        t2.setText(url);
+        tx.addView(t1); tx.addView(t2);
+        ly.addView(tx, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        new AlertDialog.Builder(this).setTitle(instalar ? "Instalar la app en el celular" : "Control remoto")
+            .setView(ly).setPositiveButton("Listo", null).show();
+        pintarEstadoWifi();
+    }
+
+    // =====================================================================
+    // ===== MODO CELULAR: pantalla vertical + vinculo con el radio =========
+    // =====================================================================
+    private int dpx(int v) { return (int) (v * getResources().getDisplayMetrics().density + 0.5f); }
+    private static final int PERMISOS_CEL = 77;
+
+    // Acomoda la pantalla (hecha para el radio horizontal) al celular vertical. En el radio NO se llama.
+    private void adaptarCelular() {
+        try { setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT); } catch (Throwable t) {}
+        try { getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); } catch (Throwable t) {}   // el celular si se puede apagar
+        // Panel de abajo: info arriba (nombre + botones) y controles grandes centrados debajo
+        try {
+            LinearLayout fila = (LinearLayout) findViewById(R.id.filaPanel);
+            LinearLayout ctl = (LinearLayout) findViewById(R.id.panelCtl);
+            View info = findViewById(R.id.panelInfo);
+            fila.setOrientation(LinearLayout.VERTICAL);
+            fila.removeView(info); fila.addView(info, 0);
+            info.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            LinearLayout.LayoutParams lc = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lc.topMargin = dpx(10); lc.bottomMargin = dpx(18);
+            ctl.setLayoutParams(lc); ctl.setGravity(Gravity.CENTER);
+            btnPlay.getLayoutParams().width = dpx(70); btnPlay.getLayoutParams().height = dpx(70);
+            btnPrev.getLayoutParams().width = dpx(60); btnPrev.getLayoutParams().height = dpx(60);
+            btnNext.getLayoutParams().width = dpx(60); btnNext.getLayoutParams().height = dpx(60);
+            ((LinearLayout.LayoutParams) btnPrev.getLayoutParams()).leftMargin = dpx(10);
+            ((LinearLayout.LayoutParams) btnNext.getLayoutParams()).rightMargin = dpx(10);
+            txtTitle.setTextSize(19); txtArtist.setTextSize(14);
+            ctl.requestLayout();
+        } catch (Throwable t) {}
+        if (!modoControl) pedirPermisosCelular();   // en modo radio lee la musica del telefono
+    }
+    // Muestra/oculta lo que corresponde a cada modo (radio normal o control remoto)
+    private void configurarModoApp() {
+        try { pintarFilaModo(); } catch (Throwable t) {}
+        int[] soloRadio = { R.id.filaMusica, R.id.filaCaratulas, R.id.filaReproduccion, R.id.filaWifi };
+        int[] soloControl = { R.id.filaRadioCel, R.id.filaReconectar, R.id.filaVersiones, R.id.filaDesenlazar };
+        for (int id : soloRadio) try { findViewById(id).setVisibility(modoControl ? View.GONE : View.VISIBLE); } catch (Throwable t) {}
+        for (int id : soloControl) try { findViewById(id).setVisibility(modoControl ? View.VISIBLE : View.GONE); } catch (Throwable t) {}
+        try { ((android.widget.CheckBox) findViewById(R.id.chkReconectar)).setChecked(prefs.getBoolean("reconectarAuto", true)); } catch (Throwable t) {}
+        if (!modoControl) {
+            try { findViewById(R.id.filaRadioCel).setVisibility(View.GONE); } catch (Throwable t) {}
+            try { findViewById(R.id.filaWifi).setVisibility(View.VISIBLE); } catch (Throwable t) {}
+            try { findViewById(R.id.btnControlWifi).setVisibility(View.VISIBLE); } catch (Throwable t) {}
+            return;
+        }
+        try { findViewById(R.id.btnControlWifi).setVisibility(View.GONE); } catch (Throwable t) {}
+        try { findViewById(R.id.filaWifi).setVisibility(View.GONE); } catch (Throwable t) {}
+        try { findViewById(R.id.filaRadioCel).setVisibility(View.VISIBLE); pintarFilaRadio(); } catch (Throwable t) {}
+        try { apagarServidorWifi(); } catch (Throwable t) {}
+        // boton arriba en la pantalla principal: estado de la conexion con el radio
+        try {
+            android.widget.FrameLayout fl = (android.widget.FrameLayout) findViewById(R.id.btnAjustes).getParent();
+            btnRadio = new Button(this);
+            btnRadio.setTextSize(14); btnRadio.setTypeface(null, android.graphics.Typeface.BOLD);
+            btnRadio.setBackgroundColor(0x77000000); btnRadio.setPadding(dpx(14), 0, dpx(14), 0);
+            android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(android.widget.FrameLayout.LayoutParams.WRAP_CONTENT, dpx(44), Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+            lp.topMargin = dpx(12);
+            fl.addView(btnRadio, lp);
+            btnRadio.setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+                if (modoRadio && radioEnLinea) { abrirVinculoRadio(); return; }
+                ultimoIntentoRadio = 0; intentarConectarRadio();
+            }});
+            pintarBtnRadio();
+        } catch (Throwable t) {}
+        if (cargarCacheRadio()) enlacePerdido(); else pantallaBuscandoRadio();
+        handler.postDelayed(new Runnable(){ public void run(){ intentarConectarRadio(); } }, 800);
+        handler.postDelayed(reintentoRadio, 5000);
+    }
+    // control remoto sin radio: sigue buscando cada 10 segundos mientras la app esta abierta
+    private final Runnable reintentoRadio = new Runnable() { public void run() {
+        try {
+            if (modoControl && !(modoRadio && radioEnLinea) && !conectandoRadio && activo == MainActivity.this && prefs.getBoolean("reconectarAuto", true)) {
+                intentosReco++;
+                final String ip = radioIp();
+                if (ip == null || intentosReco % 3 == 0) { ultimoIntentoRadio = 0; intentarConectarRadio(); }
+                else new Thread(new Runnable(){ public void run(){
+                    try { final String j = httpGet("http://" + ip + ":8080/api/estado", 1500);
+                        if (j.indexOf("\"ver\"") >= 0 && j.indexOf("\"celular\":true") < 0) runOnUiThread(new Runnable(){ public void run(){ if (!(modoRadio && radioEnLinea) && !conectandoRadio) entrarModoRadio(ip, false); } });
+                    } catch (Throwable t) {}
+                }}).start();
+            }
+        } catch (Throwable t) {}
+        handler.postDelayed(this, 5000);
+    }};
+    private void pantallaBuscandoRadio() {
+        if (!modoControl || modoRadio) return;
+        try {
+            txtTitle.setText("Buscando el radio...");
+            txtArtist.setText("Conecta el radio al mismo WiFi (o al hotspot) y enciende Control WiFi");
+            imgArt.setImageDrawable(null); imgArtBg.setImageDrawable(null);
+            pintarPlay(false); seek.setProgress(0); txtCur.setText("0:00"); txtDur.setText("0:00");
+        } catch (Throwable t) {}
+    }
+    private void pintarFilaModo() {
+        try { ((TextView) findViewById(R.id.txtModoApp)).setText(modoControl ? "El celular no suena: maneja el radio del carro por WiFi." : "Pone la música del USB. Los celulares lo manejan por WiFi."); } catch (Throwable t) {}
+        try {
+            Button r = (Button) findViewById(R.id.btnModoRep), c = (Button) findViewById(R.id.btnModoCtl);
+            Button on = modoControl ? c : r, off = modoControl ? r : c;
+            on.setBackgroundColor(accent); on.setTextColor(0xFF1A1200);
+            off.setBackgroundResource(R.drawable.card_boton_accent); off.setTextColor(0xFFB8B8C6);
+        } catch (Throwable t) {}
+    }
+    private void cambiarModoApp(final boolean nuevo) {
+        if (nuevo == modoControl) return;
+        new AlertDialog.Builder(this).setTitle(nuevo ? "Usar como control remoto" : "Usar como reproductor")
+            .setMessage(nuevo ? "Esta app dejará de poner su propia música y manejará el radio del carro por WiFi. Se queda enlazada y se reconecta sola.\n\nSe va a reiniciar."
+                              : "Esta app pondrá su propia música y encenderá su Control WiFi con los QR.\n\nSe va a reiniciar.")
+            .setPositiveButton("Cambiar", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d2, int w2) {
+                    prefs.edit().putString("modoApp", nuevo ? "control" : "radio").commit();
+                    try { if (nuevo) apagarServidorWifi(); } catch (Throwable t) {}
+                    try { if (mp != null && prepared && mp.isPlaying()) mp.pause(); } catch (Throwable t) {}
+                    android.content.Intent i = new android.content.Intent(MainActivity.this, MainActivity.class);
+                    i.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                    finish(); startActivity(i);
+                }
+            }).setNegativeButton("Cancelar", null).show();
+    }
+    // ===== ENLACE: el control no se suelta del radio; si se cae el WiFi, espera y vuelve solo =====
+    boolean radioEnLinea = false, huboEnlace = false;
+    private int intentosReco = 0;
+    private void enlacePerdido() {
+        sondeoGen++;
+        boolean estabaEnLinea = radioEnLinea;
+        radioEnLinea = false;
+        pintarBtnRadio(); pintarFilaRadio();
+        try { pintarPlay(false); txtArtist.setText("Reconectando con el radio..."); if (txtTitle.getText().length() == 0 || txtTitle.getText().toString().startsWith("Buscando")) txtTitle.setText("Radio del carro"); } catch (Throwable t) {}
+        if (estabaEnLinea) Toast.makeText(this, "Se perdió el WiFi. Reconectando solo...", Toast.LENGTH_SHORT).show();
+        ultimoIntentoRadio = 0;
+    }
+    // guarda la musica del radio para mostrarla enseguida la proxima vez que se abra la app
+    private void guardarCacheRadio(final ArrayList<Carpeta> cs, final ArrayList<String> nombres, final java.util.HashMap<String, Integer> totales) {
+        new Thread(new Runnable(){ public void run(){
+            try {
+                org.json.JSONObject o = new org.json.JSONObject();
+                org.json.JSONArray ca = new org.json.JSONArray();
+                for (Carpeta c : cs) {
+                    org.json.JSONObject co = new org.json.JSONObject(); co.put("n", c.name); co.put("p", c.path);
+                    org.json.JSONArray sa = new org.json.JSONArray();
+                    for (Song x : c.songs) { org.json.JSONObject so = new org.json.JSONObject(); so.put("t", x.title); so.put("a", x.artist == null ? "" : x.artist); so.put("p", x.path); sa.put(so); }
+                    co.put("s", sa); ca.put(co);
+                }
+                o.put("carpetas", ca);
+                org.json.JSONArray la = new org.json.JSONArray();
+                for (String n : nombres) { org.json.JSONObject lo = new org.json.JSONObject(); lo.put("n", n); Integer t = totales.get(n); lo.put("total", t == null ? 0 : t); la.put(lo); }
+                o.put("listas", la);
+                java.io.FileOutputStream fo = new java.io.FileOutputStream(new java.io.File(getFilesDir(), "radio_cache.json"));
+                fo.write(o.toString().getBytes("UTF-8")); fo.close();
+            } catch (Throwable t) {}
+        }}).start();
+    }
+    private boolean cargarCacheRadio() {
+        try {
+            java.io.File f = new java.io.File(getFilesDir(), "radio_cache.json");
+            if (!f.exists() || radioIp() == null) return false;
+            byte[] b = new byte[(int) f.length()]; java.io.FileInputStream fi = new java.io.FileInputStream(f); int lei = 0, n; while (lei < b.length && (n = fi.read(b, lei, b.length - lei)) > 0) lei += n; fi.close();
+            org.json.JSONObject o = new org.json.JSONObject(new String(b, 0, lei, "UTF-8"));
+            org.json.JSONArray ca = o.getJSONArray("carpetas");
+            ArrayList<Carpeta> cs = new ArrayList<Carpeta>();
+            for (int i = 0; i < ca.length(); i++) {
+                org.json.JSONObject co = ca.getJSONObject(i); Carpeta c = new Carpeta(); c.name = co.optString("n"); c.path = co.optString("p");
+                org.json.JSONArray sa = co.getJSONArray("s");
+                for (int k = 0; k < sa.length(); k++) { org.json.JSONObject so = sa.getJSONObject(k); Song x = new Song(); x.title = so.optString("t"); x.artist = so.optString("a"); x.path = so.optString("p"); try { prepararBuscable(x); } catch (Throwable t) {} c.songs.add(x); }
+                cs.add(c);
+            }
+            if (cs.isEmpty()) return false;
+            listasRadioNombres.clear(); listasRadioTotal.clear();
+            org.json.JSONArray la = o.optJSONArray("listas");
+            if (la != null) for (int i = 0; i < la.length(); i++) { org.json.JSONObject lo = la.getJSONObject(i); listasRadioNombres.add(lo.optString("n")); listasRadioTotal.put(lo.optString("n"), lo.optInt("total")); }
+            carpetasLocales.clear(); carpetasLocales.addAll(carpetas);
+            carpetas.clear(); carpetas.addAll(cs);
+            modoRadio = true; radioEnLinea = false; radioBaseUrl = "http://" + radioIp() + ":8080";
+            modo = 0; carpetaAbierta = null; cancionesCarpeta = new ArrayList<Song>();
+            construirNombresListas();
+            try { adapter.notifyDataSetChanged(); actualizarHeaderLista(); } catch (Throwable t) {}
+            return true;
+        } catch (Throwable t) { return false; }
+    }
+    private void mostrarVersiones() {
+        final String verRadio = prefs.getString("radioVer", "?");
+        int vr = 0; try { vr = Integer.parseInt(verRadio.replaceAll("[^0-9]", "")); } catch (Exception e) {}
+        int yo = numeroVersion();
+        String msg = "Radio del carro: " + verRadio + "\nEste celular: " + VERSION_RADIO + "\n\n"
+            + (vr == 0 ? "Todavía no se sabe la versión del radio. Conéctalo primero." : vr == yo ? "Están iguales." : vr > yo ? "El radio tiene una versión más nueva." : "Este celular tiene una versión más nueva.");
+        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle("Versiones").setMessage(msg).setPositiveButton("OK", null);
+        if (vr > 0 && vr > yo && radioEnLinea) b.setNeutralButton("Actualizar celular", new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d, int w){ actualizarDesdeRadio(); } });
+        if (vr > 0 && vr < yo && radioEnLinea) b.setNeutralButton("Actualizar radio", new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d, int w){ enviarActualizacionRadio(); } });
+        b.show();
+    }
+    private void desenlazarRadio() {
+        new AlertDialog.Builder(this).setTitle("Desenlazar radio").setMessage("Este celular olvida el radio. Para volver a enlazarlo, ábrelo con el radio en el mismo WiFi y lo busca solo.")
+            .setPositiveButton("Desenlazar", new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d, int w){
+                sondeoGen++; radioEnLinea = false;
+                prefs.edit().remove("radioIp").remove("radioVer").remove("verAvisada").apply();
+                try { new java.io.File(getFilesDir(), "radio_cache.json").delete(); } catch (Throwable t) {}
+                salirModoRadio("Radio desenlazado");
+                pintarFilaRadio();
+            }}).setNegativeButton("Cancelar", null).show();
+    }
+    // Ajustes > Modo de esta app
+    private void elegirModoApp() {
+        final String[] ops = { "Radio del carro", "Control remoto del radio" };
+        new AlertDialog.Builder(this).setTitle("Modo de esta app")
+            .setSingleChoiceItems(ops, modoControl ? 1 : 0, new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int w) {
+                    d.dismiss();
+                    final boolean nuevo = (w == 1);
+                    if (nuevo == modoControl) return;
+                    new AlertDialog.Builder(MainActivity.this).setTitle(nuevo ? "Usar como control remoto" : "Usar como radio")
+                        .setMessage(nuevo ? "La app dejará de poner su propia música y manejará el radio del carro por WiFi.\n\nSe va a reiniciar."
+                                          : "La app pondrá su propia música y encenderá su Control WiFi con los QR.\n\nSe va a reiniciar.")
+                        .setPositiveButton("Cambiar", new android.content.DialogInterface.OnClickListener() {
+                            public void onClick(android.content.DialogInterface d2, int w2) {
+                                prefs.edit().putString("modoApp", nuevo ? "control" : "radio").commit();
+                                try { if (nuevo) apagarServidorWifi(); } catch (Throwable t) {}
+                                try { if (mp != null && prepared && mp.isPlaying()) mp.pause(); } catch (Throwable t) {}
+                                android.content.Intent i = new android.content.Intent(MainActivity.this, MainActivity.class);
+                                i.addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP | android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
+                                finish(); startActivity(i);
+                            }
+                        }).setNegativeButton("Cancelar", null).show();
+                }
+            }).setNegativeButton("Cerrar", null).show();
+    }
+    // Android 6+ pide permiso para leer la musica y para el ecualizador (por reflexion: el radio no tiene estos metodos)
+    private boolean tienePermiso(String p) {
+        try { Object r = Context.class.getMethod("checkSelfPermission", String.class).invoke(this, p); return ((Integer) r) == 0; } catch (Throwable t) { return true; }
+    }
+    private void pedirPermisosCelular() {
+        ArrayList<String> faltan = new ArrayList<String>();
+        String musica = Build.VERSION.SDK_INT >= 33 ? "android.permission.READ_MEDIA_AUDIO" : "android.permission.READ_EXTERNAL_STORAGE";
+        if (!tienePermiso(musica)) faltan.add(musica);
+        if (!tienePermiso("android.permission.RECORD_AUDIO")) faltan.add("android.permission.RECORD_AUDIO");
+        if (faltan.isEmpty()) return;
+        try { Activity.class.getMethod("requestPermissions", String[].class, int.class).invoke(this, faltan.toArray(new String[0]), PERMISOS_CEL); } catch (Throwable t) {}
+    }
+    public void onRequestPermissionsResult(int code, String[] permisos, int[] res) {
+        if (code == PERMISOS_CEL) handler.postDelayed(new Runnable(){ public void run(){ escanearMusica(); } }, 300);
+    }
+
+    private String radioIp() { return prefs.getString("radioIp", null); }
+    private void pintarFilaRadio() {
+        try {
+            TextView t = (TextView) findViewById(R.id.txtRadioCel);
+            String ip = radioIp();
+            t.setText(ip == null ? "Sin enlazar. Toca para buscar el radio" : "Enlazado · " + ip + " · " + prefs.getString("radioVer", "?") + (radioEnLinea ? "  ·  \u25CF Conectado" : "  ·  Reconectando..."));
+        } catch (Throwable t) {}
+    }
+    // {listas, canciones dentro de las listas}
+    private static int[] contarListas(org.json.JSONObject ls) {
+        int l = 0, c = 0;
+        if (ls == null) return new int[]{0, 0};
+        java.util.Iterator<String> it = ls.keys();
+        while (it.hasNext()) { org.json.JSONArray a = ls.optJSONArray(it.next()); l++; if (a != null) c += a.length(); }
+        return new int[]{l, c};
+    }
+    private static int numeroVersion() { try { return Integer.parseInt(VERSION_RADIO.replaceAll("[^0-9]", "")); } catch (Exception e) { return 0; } }
+    private static String nombreBase(String path) {
+        if (path == null) return "";
+        int i = path.lastIndexOf('/');
+        return (i >= 0 ? path.substring(i + 1) : path).toLowerCase(Locale.US);
+    }
+
+    // ----- lo que el radio (o el celular) comparte: listas por NOMBRE de archivo (las rutas son distintas) -----
+    private String exportarSync() {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject();
+            o.put("ver", VERSION_RADIO); o.put("vcode", numeroVersion()); o.put("celular", modoControl);
+            org.json.JSONObject ls = new org.json.JSONObject();
+            java.util.Iterator<String> it = listas.keys();
+            while (it.hasNext()) {
+                String k = it.next(); org.json.JSONArray a = listas.optJSONArray(k); org.json.JSONArray n = new org.json.JSONArray();
+                if (a != null) for (int i = 0; i < a.length(); i++) n.put(nombreBase(a.optString(i)));
+                ls.put(k, n);
+            }
+            o.put("listas", ls);
+            try { o.put("orden", new org.json.JSONArray(prefs.getString("ordenListas", "[]"))); } catch (Exception e) { o.put("orden", new org.json.JSONArray()); }
+            o.put("canciones", totalCanciones());
+            return o.toString();
+        } catch (Exception e) { return "{\"ok\":false}"; }
+    }
+    // Junta las listas que llegan con las de aqui (no borra nada; solo agrega lo que falta). Corre en la pantalla (UI).
+    // devuelve {agregadas, faltan (no estan en esta memoria), listasNuevas}
+    private int[] mezclarListas(org.json.JSONObject entrantes, org.json.JSONArray orden) {
+        int agregadas = 0, faltan = 0, nuevas = 0;
+        if (entrantes == null) return new int[]{0, 0, 0};
+        java.util.HashMap<String, String> mapa = new java.util.HashMap<String, String>();
+        for (Carpeta c : carpetas) {
+            if (c == null || c.esLista || c == carpetaBusqueda || c.songs == null) continue;
+            for (Song so : c.songs) { String b = nombreBase(so.path); if (!mapa.containsKey(b)) mapa.put(b, so.path); }
+        }
+        java.util.Iterator<String> it = entrantes.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            org.json.JSONArray inA = entrantes.optJSONArray(k); if (inA == null) continue;
+            org.json.JSONArray local = listas.optJSONArray(k);
+            if (local == null) { local = new org.json.JSONArray(); nuevas++; }
+            java.util.HashSet<String> ya = new java.util.HashSet<String>();
+            for (int i = 0; i < local.length(); i++) ya.add(nombreBase(local.optString(i)));
+            for (int i = 0; i < inA.length(); i++) {
+                String b = inA.optString(i).toLowerCase(Locale.US);
+                if (b.length() == 0 || ya.contains(b)) continue;
+                String ruta = mapa.get(b);
+                if (ruta == null) { faltan++; continue; }
+                local.put(ruta); ya.add(b); agregadas++;
+            }
+            try { listas.put(k, local); } catch (Exception e) {}
+        }
+        // orden de las listas: se agregan al final las que no estaban
+        try {
+            org.json.JSONArray ord = new org.json.JSONArray(prefs.getString("ordenListas", "[]"));
+            java.util.HashSet<String> en = new java.util.HashSet<String>();
+            for (int i = 0; i < ord.length(); i++) en.add(ord.optString(i));
+            if (orden != null) for (int i = 0; i < orden.length(); i++) { String n = orden.optString(i); if (n.length() > 0 && !en.contains(n) && listas.has(n)) { ord.put(n); en.add(n); } }
+            prefs.edit().putString("ordenListas", ord.toString()).apply();
+        } catch (Exception e) {}
+        guardarListas();
+        try { construirNombresListas(); adapter.notifyDataSetChanged(); actualizarHeaderLista(); } catch (Throwable t) {}
+        try { pintarFav(); } catch (Throwable t) {}
+        return new int[]{agregadas, faltan, nuevas};
+    }
+    // el RADIO recibe las listas del celular
+    private String recibirSync(String cuerpo) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(cuerpo);
+            int[] r = mezclarListas(o.optJSONObject("listas"), o.optJSONArray("orden"));
+            final String aviso = r[0] > 0 || r[2] > 0 ? "Celular sincronizado: +" + r[0] + " canciones en listas" : "Celular sincronizado (sin cambios)";
+            handler.post(new Runnable(){ public void run(){ Toast.makeText(MainActivity.this, aviso, Toast.LENGTH_LONG).show(); } });
+            return "{\"ok\":true,\"agregadas\":" + r[0] + ",\"faltan\":" + r[1] + ",\"nuevas\":" + r[2] + ",\"ver\":\"" + VERSION_RADIO + "\",\"vcode\":" + numeroVersion() + "}";
+        } catch (Exception e) { return "{\"ok\":false,\"msg\":\"datos dañados\"}"; }
+    }
+
+    // ----- red: pedir al radio -----
+    private static String httpGet(String url, int ms) throws Exception {
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(ms); c.setReadTimeout(Math.max(ms, 4000)); c.setUseCaches(false);
+        try {
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] b = new byte[8192]; int n;
+            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+            in.close(); return new String(bo.toByteArray(), "UTF-8");
+        } finally { c.disconnect(); }
+    }
+    private static String httpPostTexto(String url, String cuerpo) throws Exception {
+        byte[] d = cuerpo.getBytes("UTF-8");
+        java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+        c.setConnectTimeout(5000); c.setReadTimeout(30000); c.setDoOutput(true); c.setRequestMethod("POST");
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8"); c.setFixedLengthStreamingMode(d.length);
+        try {
+            java.io.OutputStream o = c.getOutputStream(); o.write(d); o.flush(); o.close();
+            java.io.InputStream in = c.getInputStream();
+            java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); byte[] b = new byte[8192]; int n;
+            while ((n = in.read(b)) > 0) bo.write(b, 0, n);
+            in.close(); return new String(bo.toByteArray(), "UTF-8");
+        } finally { c.disconnect(); }
+    }
+    private ArrayList<String> misIps() {
+        ArrayList<String> r = new ArrayList<String>();
+        try {
+            java.util.Enumeration<java.net.NetworkInterface> e = java.net.NetworkInterface.getNetworkInterfaces();
+            while (e != null && e.hasMoreElements()) {
+                java.net.NetworkInterface ni = e.nextElement();
+                try { if (!ni.isUp() || ni.isLoopback()) continue; } catch (Exception x) { continue; }
+                java.util.Enumeration<java.net.InetAddress> as = ni.getInetAddresses();
+                while (as.hasMoreElements()) {
+                    java.net.InetAddress a = as.nextElement();
+                    if (a instanceof java.net.Inet4Address && a.isSiteLocalAddress()) r.add(a.getHostAddress());
+                }
+            }
+        } catch (Exception e) {}
+        return r;
+    }
+    private AlertDialog dialogoEspera(String msg) {
+        TextView t = new TextView(this); t.setText(msg); t.setTextSize(17); t.setTextColor(0xFFF4F4F8); t.setPadding(dpx(24), dpx(22), dpx(24), dpx(22));
+        AlertDialog d = new AlertDialog.Builder(this).setView(t).setCancelable(false).create();
+        d.show(); return d;
+    }
+    private void mensaje(String titulo, String msg) {
+        try { new AlertDialog.Builder(this).setTitle(titulo).setMessage(msg).setPositiveButton("OK", null).show(); } catch (Throwable t) {}
+    }
+
+    // ----- menu "Radio del carro" (solo celular) -----
+    private void abrirVinculoRadio() {
+        final String ip = radioIp();
+        String tit = ip == null ? "Radio del carro: sin vincular" : "Radio: " + ip + " (" + prefs.getString("radioVer", "?") + ")";
+        final String[] ops = ip == null
+            ? new String[]{ "Buscar el radio en el WiFi", "Escribir la dirección del radio" }
+            : new String[]{ modoRadio ? "Reconectar al radio" : "Conectar al radio", "Sincronizar listas y favoritas", "Enviar esta versión (" + VERSION_RADIO + ") al radio", "Abrir el control del radio en Chrome", "Buscar el radio otra vez", "Escribir la dirección del radio", "Desvincular" };
+        new AlertDialog.Builder(this).setTitle(tit).setItems(ops, new android.content.DialogInterface.OnClickListener() {
+            public void onClick(android.content.DialogInterface d, int w) {
+                String o = ops[w];
+                if (o.startsWith("Conectar") || o.startsWith("Reconectar")) { radioApagadoPorUsuario = false; entrarModoRadio(radioIp(), true); }
+                else if (o.startsWith("Desconectar")) { radioApagadoPorUsuario = true; salirModoRadio("Usando la música del celular"); }
+                else if (o.startsWith("Buscar")) buscarRadio();
+                else if (o.startsWith("Escribir")) escribirIpRadio();
+                else if (o.startsWith("Sincronizar")) sincronizarConRadio();
+                else if (o.startsWith("Enviar")) enviarActualizacionRadio();
+                else if (o.startsWith("Abrir")) { try { startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse("http://" + radioIp() + ":8080/"))); } catch (Throwable t) {} }
+                else if (o.startsWith("Desvincular")) { radioApagadoPorUsuario = true; salirModoRadio(null); prefs.edit().remove("radioIp").remove("radioVer").apply(); pintarFilaRadio(); }
+            }
+        }).setNegativeButton("Cerrar", null).show();
+    }
+    private void guardarRadio(String ip, String json) {
+        String ver = "?";
+        try { ver = new org.json.JSONObject(json).optString("ver", "?"); } catch (Exception e) {}
+        prefs.edit().putString("radioIp", ip).putString("radioVer", ver).apply();
+        pintarFilaRadio();
+    }
+    private void escribirIpRadio() {
+        final EditText et = new EditText(this);
+        et.setHint("Ej: 192.168.43.120"); et.setText(radioIp() == null ? "" : radioIp());
+        et.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        new AlertDialog.Builder(this).setTitle("Dirección del radio").setMessage("Es la que sale en el radio en Control WiFi (sin :8080).")
+            .setView(et).setPositiveButton("Probar", new android.content.DialogInterface.OnClickListener() {
+                public void onClick(android.content.DialogInterface d, int w) {
+                    final String ip = et.getText().toString().trim().replace("http://", "").replaceAll(":.*$", "").replace("/", "");
+                    if (ip.length() == 0) return;
+                    final AlertDialog esp = dialogoEspera("Probando " + ip + "...");
+                    new Thread(new Runnable(){ public void run(){
+                        String j = null; try { j = httpGet("http://" + ip + ":8080/api/estado", 2500); } catch (Throwable t) {}
+                        final String json = j;
+                        runOnUiThread(new Runnable(){ public void run(){
+                            try { esp.dismiss(); } catch (Throwable t) {}
+                            if (json != null && json.indexOf("\"celular\":true") >= 0) mensaje("Eso es un celular", ip + " es un celular, no el radio. Escribe la dirección que sale en el radio en Control WiFi.");
+                            else if (json != null && json.indexOf("\"ver\"") >= 0) { guardarRadio(ip, json); radioApagadoPorUsuario = false; entrarModoRadio(ip, true); }
+                            else mensaje("No responde", "No se encontró el radio en " + ip + ".\n\nRevisa que el radio esté en el mismo WiFi (o en el hotspot del celular) y que tenga encendido Control WiFi.");
+                        }});
+                    }}).start();
+                }
+            }).setNegativeButton("Cancelar", null).show();
+    }
+    // Busca el radio en la red WiFi (o hotspot) del celular. Devuelve {ip, json de estado} o null. (hilo de fondo)
+    private String[] escanearRadioEnRed() {
+        final ArrayList<String> mias = misIps();
+        String vieja = radioIp();
+        if (vieja != null) { try { String j = httpGet("http://" + vieja + ":8080/api/estado", 1500); if (j.indexOf("\"ver\"") >= 0 && j.indexOf("\"celular\":true") < 0) return new String[]{ vieja, j }; } catch (Throwable t) {} }
+        for (int q = 0; q < mias.size(); q++) {
+            String ip = mias.get(q); String pre = ip.substring(0, ip.lastIndexOf('.') + 1);
+            java.util.concurrent.ExecutorService ex = java.util.concurrent.Executors.newFixedThreadPool(48);
+            ArrayList<java.util.concurrent.Future<String>> fs = new ArrayList<java.util.concurrent.Future<String>>();
+            for (int i = 1; i < 255; i++) {
+                final String cand = pre + i;
+                if (mias.contains(cand)) continue;
+                fs.add(ex.submit(new java.util.concurrent.Callable<String>() { public String call() {
+                    try { String j = httpGet("http://" + cand + ":8080/api/estado", 600); if (j != null && j.indexOf("\"ver\"") >= 0 && j.indexOf("\"celular\":true") < 0) return cand + "\n" + j; } catch (Throwable t) {}
+                    return null;
+                }}));
+            }
+            String[] r = null;
+            for (java.util.concurrent.Future<String> f : fs) {
+                try { String x = f.get(8, java.util.concurrent.TimeUnit.SECONDS); if (x != null && r == null) { int k = x.indexOf('\n'); r = new String[]{ x.substring(0, k), x.substring(k + 1) }; } } catch (Throwable t) {}
+            }
+            ex.shutdownNow();
+            if (r != null) return r;
+        }
+        return null;
+    }
+    private void buscarRadio() {
+        final AlertDialog esp = dialogoEspera("Buscando el radio en el WiFi...\n(unos segundos)");
+        new Thread(new Runnable(){ public void run(){
+            final String[] r = escanearRadioEnRed();
+            final String redes = misIps().toString();
+            runOnUiThread(new Runnable(){ public void run(){
+                try { esp.dismiss(); } catch (Throwable t) {}
+                if (r != null) { guardarRadio(r[0], r[1]); radioApagadoPorUsuario = false; entrarModoRadio(r[0], true); }
+                else mensaje("No se encontró el radio", "Revisa:\n\n1. El radio está conectado al MISMO WiFi o al hotspot de este celular.\n2. En el radio, Control WiFi está ENCENDIDO.\n\nRedes de este celular: " + redes + "\n\nTambién puedes escribir la dirección a mano.");
+            }});
+        }}).start();
+    }
+    // Sincroniza: trae las listas del radio, las junta con las del celular y le devuelve el resultado al radio
+    private void sincronizarConRadio() {
+        final String ip = radioIp(); if (ip == null) { buscarRadio(); return; }
+        final AlertDialog esp = dialogoEspera("Sincronizando con el radio...");
+        new Thread(new Runnable(){ public void run(){
+            String j = null, err = null;
+            try { j = httpGet("http://" + ip + ":8080/api/sync", 4000); } catch (Throwable t) { err = "" + t.getMessage(); }
+            final String json = j, error = err;
+            runOnUiThread(new Runnable(){ public void run(){
+                if (json == null) { try { esp.dismiss(); } catch (Throwable t) {} mensaje("No se pudo conectar", "El radio (" + ip + ") no responde.\n\nRevisa que esté en el mismo WiFi y con Control WiFi encendido. Si cambió de dirección, usa \"Buscar el radio otra vez\".\n\n(" + error + ")"); return; }
+                org.json.JSONObject r;
+                try { r = new org.json.JSONObject(json); } catch (Exception e) { r = null; }
+                if (r == null || !r.has("listas")) {
+                    try { esp.dismiss(); } catch (Throwable t) {}
+                    mensaje("El radio es una versión vieja", "Esa versión del radio todavía no sabe sincronizar.\n\nPrimero toca \"Enviar esta versión al radio\" e instálala allá.");
+                    return;
+                }
+                if (r.optBoolean("celular", false)) {
+                    try { esp.dismiss(); } catch (Throwable t) {}
+                    prefs.edit().remove("radioIp").apply(); pintarFilaRadio();
+                    mensaje("Eso no es el radio", ip + " es un celular, no el radio.\n\nToca \"Buscar el radio\" otra vez (con el radio conectado al hotspot y Control WiFi encendido).");
+                    return;
+                }
+                final String verRadio = r.optString("ver", "?"); final int vcRadio = r.optInt("vcode", 0);
+                final int[] resumenRadio = contarListas(r.optJSONObject("listas"));
+                final int cancRadio = r.optInt("canciones", 0);
+                prefs.edit().putString("radioVer", verRadio).apply(); pintarFilaRadio();
+                final int[] aqui = mezclarListas(r.optJSONObject("listas"), r.optJSONArray("orden"));   // del radio al celular
+                final String salida = exportarSync();
+                new Thread(new Runnable(){ public void run(){
+                    String res = null, e2 = null;
+                    try { res = httpPostTexto("http://" + ip + ":8080/api/sync_put", salida); } catch (Throwable t) { e2 = "" + t.getMessage(); }
+                    final String rr = res, ee = e2;
+                    runOnUiThread(new Runnable(){ public void run(){
+                        try { esp.dismiss(); } catch (Throwable t) {}
+                        int alla = 0, faltanAlla = 0;
+                        try { org.json.JSONObject o = new org.json.JSONObject(rr); alla = o.optInt("agregadas"); faltanAlla = o.optInt("faltan"); } catch (Exception e) {}
+                        StringBuilder sb = new StringBuilder();
+                        int[] mio = contarListas(listas);
+                        sb.append("Radio ").append(ip).append(": ").append(resumenRadio[0]).append(" listas, ").append(resumenRadio[1]).append(" canciones en listas, ").append(cancRadio).append(" canciones en total\n");
+                        sb.append("Celular: ").append(mio[0]).append(" listas, ").append(mio[1]).append(" canciones en listas, ").append(totalCanciones()).append(" canciones en total\n\n");
+                        sb.append("Del radio al celular: +").append(aqui[0]).append(" canciones en listas");
+                        if (aqui[2] > 0) sb.append(" (").append(aqui[2]).append(" listas nuevas)");
+                        if (aqui[1] > 0) sb.append("\n   ").append(aqui[1]).append(" no están en este celular");
+                        if (rr != null) {
+                            sb.append("\n\nDel celular al radio: +").append(alla).append(" canciones en listas");
+                            if (faltanAlla > 0) sb.append("\n   ").append(faltanAlla).append(" no están en el radio");
+                        } else sb.append("\n\nNo se pudo mandar al radio (").append(ee).append(")");
+                        sb.append("\n\nVersión del radio: ").append(verRadio).append("\nVersión del celular: ").append(VERSION_RADIO);
+                        final boolean celularMasNuevo = numeroVersion() > vcRadio;
+                        if (celularMasNuevo) sb.append("\n\nEl celular tiene una versión MÁS NUEVA.");
+                        else if (numeroVersion() < vcRadio) sb.append("\n\nEl radio tiene una versión más nueva que el celular.");
+                        AlertDialog.Builder b = new AlertDialog.Builder(MainActivity.this).setTitle("Sincronizado").setMessage(sb.toString()).setPositiveButton("OK", null);
+                        if (celularMasNuevo) b.setNeutralButton("Actualizar el radio", new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d, int w){ enviarActualizacionRadio(); } });
+                        try { b.show(); } catch (Throwable t) {}
+                    }});
+                }}).start();
+            }});
+        }}).start();
+    }
+    // Manda el APK de ESTE celular al radio; el radio pregunta "¿Instalar?"
+    private void enviarActualizacionRadio() {
+        final String ip = radioIp(); if (ip == null) { buscarRadio(); return; }
+        final java.io.File apk = new java.io.File(getApplicationInfo().sourceDir);
+        new AlertDialog.Builder(this).setTitle("Actualizar el radio")
+            .setMessage("Se va a enviar la versión " + VERSION_RADIO + " (" + Math.max(1, apk.length() / (1024 * 1024)) + " MB) al radio.\n\nCuando termine, en la pantalla del radio toca \"Instalar\".")
+            .setPositiveButton("Enviar", new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface dd, int w){
+                final TextView t = new TextView(MainActivity.this); t.setTextSize(17); t.setTextColor(0xFFF4F4F8); t.setPadding(dpx(24), dpx(22), dpx(24), dpx(22)); t.setText("Enviando al radio... 0%");
+                final AlertDialog esp = new AlertDialog.Builder(MainActivity.this).setView(t).setCancelable(false).create(); esp.show();
+                new Thread(new Runnable(){ public void run(){
+                    String res = null, err = null;
+                    java.net.HttpURLConnection c = null;
+                    try {
+                        c = (java.net.HttpURLConnection) new java.net.URL("http://" + ip + ":8080/subir?nombre=" + java.net.URLEncoder.encode("ReproductorJFV_" + VERSION_RADIO + ".apk", "UTF-8") + "&reemplazar=1").openConnection();
+                        c.setConnectTimeout(5000); c.setReadTimeout(120000); c.setDoOutput(true); c.setRequestMethod("POST");
+                        c.setRequestProperty("Content-Type", "application/octet-stream"); c.setFixedLengthStreamingMode((int) apk.length());
+                        java.io.OutputStream o = c.getOutputStream(); java.io.FileInputStream fi = new java.io.FileInputStream(apk);
+                        byte[] b = new byte[65536]; int n; long env = 0, tot = apk.length(); int ult = -1;
+                        while ((n = fi.read(b)) > 0) {
+                            o.write(b, 0, n); env += n;
+                            final int pct = (int) (env * 100 / Math.max(1, tot));
+                            if (pct != ult) { ult = pct; runOnUiThread(new Runnable(){ public void run(){ t.setText("Enviando al radio... " + pct + "%"); } }); }
+                        }
+                        fi.close(); o.flush(); o.close();
+                        java.io.InputStream in = c.getResponseCode() < 400 ? c.getInputStream() : c.getErrorStream();
+                        java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream(); while (in != null && (n = in.read(b)) > 0) bo.write(b, 0, n);
+                        res = c.getResponseCode() + " " + new String(bo.toByteArray(), "UTF-8");
+                    } catch (Throwable e) { err = "" + e.getMessage(); }
+                    finally { try { if (c != null) c.disconnect(); } catch (Throwable e) {} }
+                    final String rr = res, ee = err;
+                    runOnUiThread(new Runnable(){ public void run(){
+                        try { esp.dismiss(); } catch (Throwable x) {}
+                        if (rr != null && rr.startsWith("200")) mensaje("Enviado", "La versión " + VERSION_RADIO + " llegó al radio.\n\nAhora en la pantalla del radio toca \"Instalar\".");
+                        else mensaje("No se pudo enviar", rr != null ? rr : ("Se cortó la conexión (" + ee + ")"));
+                    }});
+                }}).start();
+            }}).setNegativeButton("Cancelar", null).show();
+    }
+
+
+    // =====================================================================
+    // ===== MODO RADIO: el celular maneja el radio (se conecta solo) ======
+    // =====================================================================
+    volatile boolean modoRadio = false;
+    private boolean radioApagadoPorUsuario = false, rescanAlSalir = false, conectandoRadio = false, arrastrandoSeek = false, ofrecidaVersion = false;
+    private long ultimoIntentoRadio = 0;
+    private volatile int sondeoGen = 0;
+    private String radioIdActual = null, radioBaseUrl = null;
+    private Button btnRadio;
+    private final ArrayList<Carpeta> carpetasLocales = new ArrayList<Carpeta>();
+    private final ArrayList<String> listasRadioNombres = new ArrayList<String>();
+    private final java.util.HashMap<String, Integer> listasRadioTotal = new java.util.HashMap<String, Integer>();
+
+    private void pintarBtnRadio() {
+        if (btnRadio == null) return;
+        if (modoRadio && radioEnLinea) { btnRadio.setText("\u25CF Radio conectado"); btnRadio.setTextColor(0xFF4ECB7A); }
+        else if (modoRadio) { btnRadio.setText("\u25CF Reconectando..."); btnRadio.setTextColor(0xFFFFB020); }
+        else if (conectandoRadio) { btnRadio.setText("Buscando radio..."); btnRadio.setTextColor(0xFFB8B8C6); }
+        else { btnRadio.setText("Buscar radio"); btnRadio.setTextColor(0xFFF4F4F8); }
+    }
+    // Al abrir la app (o volver a ella): si el radio esta en el mismo WiFi, se conecta solo. Sin avisos si no lo encuentra.
+    private void intentarConectarRadio() {
+        if (!modoControl || (modoRadio && radioEnLinea) || conectandoRadio) return;
+        if (System.currentTimeMillis() - ultimoIntentoRadio < 8000) return;
+        ultimoIntentoRadio = System.currentTimeMillis();
+        conectandoRadio = true; pintarBtnRadio();
+        new Thread(new Runnable(){ public void run(){
+            final String[] r = escanearRadioEnRed();
+            runOnUiThread(new Runnable(){ public void run(){
+                conectandoRadio = false;
+                if (r != null) { guardarRadio(r[0], r[1]); entrarModoRadio(r[0], false); }
+                else pintarBtnRadio();
+            }});
+        }}).start();
+    }
+    // Trae del radio las carpetas, canciones y listas, y pasa la app a "Modo Radio"
+    private void entrarModoRadio(final String ip, final boolean avisar) {
+        if (ip == null) { if (avisar) buscarRadio(); return; }
+        conectandoRadio = true; pintarBtnRadio();
+        final AlertDialog esp = avisar ? dialogoEspera("Conectando con el radio...") : null;
+        new Thread(new Runnable(){ public void run(){
+            final ArrayList<Carpeta> remotas = new ArrayList<Carpeta>();
+            final ArrayList<String> nombres = new ArrayList<String>();
+            final java.util.HashMap<String, Integer> totales = new java.util.HashMap<String, Integer>();
+            String est = null, error = null;
+            try {
+                String base = "http://" + ip + ":8080";
+                est = httpGet(base + "/api/estado", 3000);
+                if (est.indexOf("\"celular\":true") >= 0) throw new Exception("esa dirección es un celular");
+                org.json.JSONArray cs = new org.json.JSONArray(httpGet(base + "/api/carpetas", 8000));
+                for (int i = 0; i < cs.length(); i++) {
+                    org.json.JSONObject co = cs.getJSONObject(i);
+                    Carpeta c = new Carpeta(); c.name = co.optString("n"); c.path = "radio:" + co.optInt("c");
+                    org.json.JSONArray ss = new org.json.JSONArray(httpGet(base + "/api/canciones?c=" + co.optInt("c"), 8000));
+                    for (int k = 0; k < ss.length(); k++) {
+                        org.json.JSONObject so = ss.getJSONObject(k);
+                        Song x = new Song(); x.title = so.optString("t"); x.artist = so.optString("a"); x.path = "radio:" + so.optInt("c") + ":" + so.optInt("s");
+                        try { prepararBuscable(x); } catch (Throwable t) {}
+                        c.songs.add(x);
+                    }
+                    remotas.add(c);
+                }
+                try {
+                    org.json.JSONArray ls = new org.json.JSONArray(httpGet(base + "/api/listas", 5000));
+                    for (int i = 0; i < ls.length(); i++) { org.json.JSONObject lo = ls.getJSONObject(i); nombres.add(lo.optString("n")); totales.put(lo.optString("n"), lo.optInt("total")); }
+                } catch (Throwable t) {}
+            } catch (Throwable t) { error = t.getMessage(); }
+            final String estado = est, err = error;
+            runOnUiThread(new Runnable(){ public void run(){
+                conectandoRadio = false;
+                try { if (esp != null) esp.dismiss(); } catch (Throwable t) {}
+                if (err != null) { pintarBtnRadio(); pintarFilaRadio(); if (avisar) mensaje("No se pudo conectar", "El radio (" + ip + ") no responde.\n\nRevisa que esté en el mismo WiFi y con Control WiFi encendido.\n\n(" + err + ")"); return; }
+                // la musica del celular se pausa: ahora suena el radio
+                try { if (mp != null && prepared && mp.isPlaying()) { mp.pause(); pintarPlay(false); } } catch (Throwable t) {}
+                boolean yaEstaba = modoRadio;
+                if (!modoRadio) { carpetasLocales.clear(); carpetasLocales.addAll(carpetas); }
+                modoRadio = true; radioEnLinea = true; intentosReco = 0; radioBaseUrl = "http://" + ip + ":8080"; radioIdActual = null;
+                carpetas.clear(); carpetas.addAll(remotas);
+                listasRadioNombres.clear(); listasRadioNombres.addAll(nombres);
+                listasRadioTotal.clear(); listasRadioTotal.putAll(totales);
+                if (!yaEstaba || modo == 0) { modo = 0; carpetaAbierta = null; cancionesCarpeta = new ArrayList<Song>(); }
+                guardarCacheRadio(remotas, nombres, totales);
+                pintarFilaRadio();
+                construirNombresListas();
+                try { adapter.notifyDataSetChanged(); actualizarHeaderLista(); } catch (Throwable t) {}
+                pintarBtnRadio();
+                if (estado != null) aplicarEstadoRadio(estado);
+                iniciarSondeoRadio();
+                Toast.makeText(MainActivity.this, huboEnlace ? "Enlace con el radio recuperado" : "Conectado al radio", Toast.LENGTH_SHORT).show(); huboEnlace = true;
+                revisarVersionesRadio(estado);
+            }});
+        }}).start();
+    }
+    private void salirModoRadio(String aviso) {
+        sondeoGen++;
+        if (!modoRadio) { pintarBtnRadio(); return; }
+        modoRadio = false; radioIdActual = null; rutaActualCache = null;
+        carpetas.clear(); carpetas.addAll(carpetasLocales);
+        modo = 0; carpetaAbierta = null; cancionesCarpeta = new ArrayList<Song>();
+        construirNombresListas();
+        try { adapter.notifyDataSetChanged(); actualizarHeaderLista(); } catch (Throwable t) {}
+        try { imgArt.setImageDrawable(null); imgArtBg.setImageDrawable(null); } catch (Throwable t) {}
+        Song s = cancionActual();
+        txtTitle.setText(s != null ? s.title : "Sonido JFV"); txtArtist.setText(s != null && s.artist != null ? s.artist : "");
+        try { pintarPlay(mp != null && prepared && mp.isPlaying()); } catch (Throwable t) {}
+        pintarBtnRadio();
+        if (rescanAlSalir || carpetas.isEmpty()) { rescanAlSalir = false; escanearMusica(); }
+        if (aviso != null) Toast.makeText(this, aviso, Toast.LENGTH_LONG).show();
+        pantallaBuscandoRadio();
+    }
+    // Le pregunta al radio cada segundo que esta sonando (mientras la app esta abierta)
+    private void iniciarSondeoRadio() {
+        final int gen = ++sondeoGen;
+        final String base = radioBaseUrl;
+        if (base == null) return;
+        new Thread(new Runnable(){ public void run(){
+            int fallos = 0;
+            while (modoRadio && gen == sondeoGen) {
+                try {
+                    final String j = httpGet(base + "/api/estado", 2500); fallos = 0;
+                    runOnUiThread(new Runnable(){ public void run(){ if (modoRadio && gen == sondeoGen) aplicarEstadoRadio(j); } });
+                } catch (Throwable t) {
+                    fallos++;
+                    if (fallos >= 3) { runOnUiThread(new Runnable(){ public void run(){ if (gen == sondeoGen) { if (modoControl) enlacePerdido(); else salirModoRadio("Se perdió la conexión con el radio"); } } }); break; }
+                }
+                try { Thread.sleep(1000); } catch (Throwable t) {}
+            }
+        }}).start();
+    }
+    // Pinta en el celular lo que suena en el radio
+    private void aplicarEstadoRadio(String json) {
+        try {
+            org.json.JSONObject o = new org.json.JSONObject(json);
+            if (!o.has("sonando")) return;
+            String t = o.optString("titulo", ""), a = o.optString("artista", "");
+            txtTitle.setText(t.length() > 0 ? t : "Radio conectado");
+            txtArtist.setText(a.length() > 0 ? a : "Sonando en el radio");
+            int dur = o.optInt("dur", 0), pos = o.optInt("pos", 0);
+            if (!arrastrandoSeek) { seek.setMax(Math.max(1, dur)); seek.setProgress(Math.min(pos, Math.max(1, dur))); txtCur.setText(fmt(pos)); }
+            txtDur.setText(fmt(dur));
+            pintarPlay(o.optBoolean("sonando", false));
+            int ma = o.optInt("aleatorio", 0); if (ma != modoAleat) { modoAleat = ma; shuffle = ma > 0; pintarShuffle(); }
+            int rp = o.optBoolean("repetir", false) ? 1 : 0; if (rp != repeat) { repeat = rp; pintarRepeat(); }
+            String ruta = "radio:" + o.optInt("c", -1) + ":" + o.optInt("s", -1);
+            if (!ruta.equals(rutaActualCache)) { rutaActualCache = ruta; try { adapter.notifyDataSetChanged(); } catch (Throwable x) {} }
+            String id = o.optString("id", "");
+            if (!id.equals(radioIdActual)) { radioIdActual = id; cargarCaratulaRadio(); }
+        } catch (Throwable t) {}
+    }
+    private void cargarCaratulaRadio() {
+        final String base = radioBaseUrl; if (base == null) return;
+        new Thread(new Runnable(){ public void run(){
+            Bitmap b = null;
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(base + "/caratula?x=" + System.currentTimeMillis()).openConnection();
+                c.setConnectTimeout(3000); c.setReadTimeout(6000);
+                if (c.getResponseCode() == 200) { java.io.InputStream in = c.getInputStream(); b = BitmapFactory.decodeStream(in); in.close(); }
+                c.disconnect();
+            } catch (Throwable t) {}
+            final Bitmap bm = b;
+            runOnUiThread(new Runnable(){ public void run(){
+                if (!modoRadio) return;
+                try {
+                    if (bm != null) { imgArt.setImageBitmap(bm); imgArtBg.setImageBitmap(bm); }
+                    else { imgArt.setImageDrawable(null); imgArtBg.setImageDrawable(null); }
+                } catch (Throwable t) {}
+            }});
+        }}).start();
+    }
+    // Manda una orden al radio y pinta la respuesta enseguida
+    private void radioCmd(final String ruta) {
+        final String base = radioBaseUrl;
+        if (base == null || !radioEnLinea) { Toast.makeText(this, "Reconectando con el radio...", Toast.LENGTH_SHORT).show(); ultimoIntentoRadio = 0; intentarConectarRadio(); return; }
+        new Thread(new Runnable(){ public void run(){
+            try {
+                final String j = httpGet(base + ruta, 4000);
+                if (j != null && j.indexOf("\"sonando\"") >= 0) runOnUiThread(new Runnable(){ public void run(){ if (modoRadio) aplicarEstadoRadio(j); } });
+            } catch (Throwable t) {
+                runOnUiThread(new Runnable(){ public void run(){ Toast.makeText(MainActivity.this, "El radio no respondió", Toast.LENGTH_SHORT).show(); } });
+            }
+        }}).start();
+    }
+    // radio:c:s  -> cancion de una carpeta del radio ;  rl:i:nombre -> cancion de una lista del radio
+    private void tocarEnRadio(Song s) {
+        if (s == null || s.path == null) return;
+        if (s.path.startsWith("radio:")) { String[] p = s.path.split(":"); if (p.length >= 3) radioCmd("/api/tocar?c=" + p[1] + "&s=" + p[2]); }
+        else if (s.path.startsWith("rl:")) { int k = s.path.indexOf(':', 3); radioCmd("/api/lista_tocar?n=" + enc(s.path.substring(k + 1)) + "&i=" + s.path.substring(3, k)); }
+    }
+    private void abrirListaRadio(final String nombre) {
+        final String base = radioBaseUrl; if (base == null) return;
+        new Thread(new Runnable(){ public void run(){
+            final ArrayList<Song> arr = new ArrayList<Song>();
+            try {
+                org.json.JSONArray a = new org.json.JSONArray(httpGet(base + "/api/lista_ver?n=" + enc(nombre), 6000));
+                for (int i = 0; i < a.length(); i++) { org.json.JSONObject o = a.getJSONObject(i); Song x = new Song(); x.title = o.optString("t"); x.artist = o.optString("a"); x.path = "rl:" + o.optInt("i") + ":" + nombre; arr.add(x); }
+            } catch (Throwable t) {}
+            runOnUiThread(new Runnable(){ public void run(){
+                if (!modoRadio) return;
+                carpetaAbierta = new Carpeta(); carpetaAbierta.name = nombre; carpetaAbierta.esLista = true; carpetaAbierta.songs = arr;
+                cancionesCarpeta = arr; modo = 1;
+                adapter.notifyDataSetChanged(); list.setSelection(0); actualizarHeaderLista();
+            }});
+        }}).start();
+    }
+    // "+ Lista" conectado al radio: agrega la que suena a una lista DEL RADIO
+    private void masListaRadio() {
+        final ArrayList<String> ops = new ArrayList<String>(listasRadioNombres); ops.add("+ Crear nueva lista");
+        new AlertDialog.Builder(this).setTitle("Agregar a una lista del radio").setItems(ops.toArray(new String[0]), new android.content.DialogInterface.OnClickListener(){
+            public void onClick(android.content.DialogInterface d, int w) {
+                if (w < listasRadioNombres.size()) { radioCmd("/api/lista_agregar?n=" + enc(ops.get(w)) + "&actual=1"); Toast.makeText(MainActivity.this, "Agregada a " + ops.get(w), Toast.LENGTH_SHORT).show(); return; }
+                final EditText et = new EditText(MainActivity.this); et.setHint("Nombre de la lista");
+                new AlertDialog.Builder(MainActivity.this).setTitle("Nueva lista en el radio").setView(et).setPositiveButton("Crear", new android.content.DialogInterface.OnClickListener(){
+                    public void onClick(android.content.DialogInterface d2, int w2) {
+                        final String n = et.getText().toString().trim(); if (n.length() == 0) return;
+                        final String base = radioBaseUrl;
+                        new Thread(new Runnable(){ public void run(){
+                            try { httpGet(base + "/api/lista_crear?n=" + enc(n), 4000); httpGet(base + "/api/lista_agregar?n=" + enc(n) + "&actual=1", 4000); } catch (Throwable t) {}
+                            runOnUiThread(new Runnable(){ public void run(){ if (!listasRadioNombres.contains(n)) listasRadioNombres.add(n); listasRadioTotal.put(n, 1); construirNombresListas(); adapter.notifyDataSetChanged(); Toast.makeText(MainActivity.this, "Lista creada en el radio", Toast.LENGTH_SHORT).show(); } });
+                        }}).start();
+                    }}).setNegativeButton("Cancelar", null).show();
+            }}).show();
+    }
+    // Si el radio y el celular tienen versiones distintas, ofrece igualarlas (una vez por sesion)
+    private void revisarVersionesRadio(String estadoJson) {
+        if (ofrecidaVersion || estadoJson == null) return;
+        String ver = "?"; try { ver = new org.json.JSONObject(estadoJson).optString("ver", "?"); } catch (Exception e) {}
+        int vr = 0; try { vr = Integer.parseInt(ver.replaceAll("[^0-9]", "")); } catch (Exception e) {}
+        int yo = numeroVersion();
+        if (vr == 0 || vr == yo) return;
+        ofrecidaVersion = true;
+        String clave = ver + "|" + VERSION_RADIO;
+        if (clave.equals(prefs.getString("verAvisada", ""))) return;   // ya se aviso de estas versiones
+        prefs.edit().putString("verAvisada", clave).apply();
+        final String verRadio = ver;
+        if (vr > yo) {
+            new AlertDialog.Builder(this).setTitle("Actualización disponible")
+                .setMessage("El radio tiene la versión " + verRadio + " y este celular la " + VERSION_RADIO + ".\n\n¿Actualizar este celular desde el radio?")
+                .setPositiveButton("Actualizar", new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d, int w){ actualizarDesdeRadio(); } })
+                .setNegativeButton("Ahora no", null).show();
+        } else {
+            new AlertDialog.Builder(this).setTitle("El radio está atrasado")
+                .setMessage("Este celular tiene la versión " + VERSION_RADIO + " y el radio la " + verRadio + ".\n\n¿Enviarle esta versión al radio?")
+                .setPositiveButton("Enviar al radio", new android.content.DialogInterface.OnClickListener(){ public void onClick(android.content.DialogInterface d, int w){ enviarActualizacionRadio(); } })
+                .setNegativeButton("Ahora no", null).show();
+        }
+    }
+    // Descarga la app del radio y abre el instalador del celular
+    private void actualizarDesdeRadio() {
+        final String base = radioBaseUrl; if (base == null) return;
+        final TextView t = new TextView(this); t.setTextSize(17); t.setTextColor(0xFFF4F4F8); t.setPadding(dpx(24), dpx(22), dpx(24), dpx(22)); t.setText("Descargando del radio... 0%");
+        final AlertDialog esp = new AlertDialog.Builder(this).setView(t).setCancelable(false).create(); esp.show();
+        new Thread(new Runnable(){ public void run(){
+            java.io.File dest = new java.io.File(getCacheDir(), "desde_radio.apk");
+            String err = null;
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(base + "/app.apk").openConnection();
+                c.setConnectTimeout(5000); c.setReadTimeout(60000);
+                long tot = c.getContentLength(); java.io.InputStream in = c.getInputStream(); java.io.FileOutputStream fo = new java.io.FileOutputStream(dest);
+                byte[] b = new byte[65536]; int n; long lei = 0; int ult = -1;
+                while ((n = in.read(b)) > 0) { fo.write(b, 0, n); lei += n; final int pct = tot > 0 ? (int) (lei * 100 / tot) : 0; if (pct != ult) { ult = pct; runOnUiThread(new Runnable(){ public void run(){ t.setText("Descargando del radio... " + pct + "%"); } }); } }
+                fo.close(); in.close(); c.disconnect();
+                if (tot > 0 && lei < tot) err = "llegó incompleta";
+            } catch (Throwable e) { err = e.getMessage(); }
+            final String er = err; final java.io.File f = dest;
+            runOnUiThread(new Runnable(){ public void run(){
+                try { esp.dismiss(); } catch (Throwable x) {}
+                if (er != null) mensaje("No se pudo descargar", er); else instalarApk(f);
+            }});
+        }}).start();
+    }
+
     // ===== Actualizacion por control remoto: llega un APK, se compara la version y se pregunta =====
     private void revisarActualizacion(final java.io.File apk) {
         if (apk == null || !apk.exists()) return;
@@ -240,7 +1118,19 @@ public class MainActivity extends Activity {
             apk.setReadable(true, false);   // el instalador de Android tiene que poder leerlo
             try { android.os.StrictMode.setVmPolicy(new android.os.StrictMode.VmPolicy.Builder().build()); } catch (Throwable t) {}
             android.content.Intent i = new android.content.Intent(android.content.Intent.ACTION_VIEW);
-            i.setDataAndType(Uri.fromFile(apk), "application/vnd.android.package-archive");
+            if (Build.VERSION.SDK_INT >= 24) {
+                // celulares modernos: el archivo se entrega por ApkProvider desde la cache
+                java.io.File enCache = apk;
+                if (!apk.getParentFile().getAbsolutePath().equals(getCacheDir().getAbsolutePath())) {
+                    enCache = new java.io.File(getCacheDir(), "actualizacion.apk");
+                    java.io.FileInputStream fi = new java.io.FileInputStream(apk); java.io.FileOutputStream fo = new java.io.FileOutputStream(enCache);
+                    byte[] b = new byte[65536]; int n; while ((n = fi.read(b)) > 0) fo.write(b, 0, n); fi.close(); fo.close();
+                }
+                i.setDataAndType(Uri.parse("content://" + ApkProvider.AUTORIDAD + "/" + enCache.getName()), "application/vnd.android.package-archive");
+                i.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } else {
+                i.setDataAndType(Uri.fromFile(apk), "application/vnd.android.package-archive");
+            }
             i.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Throwable t) {
@@ -367,6 +1257,29 @@ public class MainActivity extends Activity {
         tv3.setTextColor(0xFF8B8B9A); tv3.setGravity(android.view.Gravity.CENTER); tv3.setTextSize(11);
         tv3.setPadding(0, (int)(4*dens), 0, 0);
         ly.addView(tv1); ly.addView(iv); ly.addView(tv2); ly.addView(tv3);
+        // segundo QR: instalar la app en el celular (Android). En iPhone abre el control normal.
+        try {
+            android.widget.LinearLayout col2 = new android.widget.LinearLayout(this);
+            col2.setOrientation(android.widget.LinearLayout.VERTICAL); col2.setGravity(android.view.Gravity.CENTER);
+            TextView ta = new TextView(this); ta.setText("Instalar la app en el celular (una sola vez). Después se conecta sola:");
+            ta.setTextColor(0xFFF4F4F8); ta.setGravity(android.view.Gravity.CENTER); ta.setTextSize(13);
+            ImageView iv2 = new ImageView(this); Bitmap qr2 = generarQR(url + "/instalar", 400); if (qr2 != null) iv2.setImageBitmap(qr2);
+            android.widget.LinearLayout.LayoutParams lp2 = new android.widget.LinearLayout.LayoutParams(qs, qs);
+            lp2.topMargin = (int) (8 * dens); lp2.bottomMargin = (int) (8 * dens); iv2.setLayoutParams(lp2);
+            TextView tb = new TextView(this); tb.setText("Android: instala la app\niPhone: abre el control");
+            tb.setTextColor(0xFF8B8B9A); tb.setGravity(android.view.Gravity.CENTER); tb.setTextSize(11);
+            col2.addView(ta); col2.addView(iv2); col2.addView(tb);
+            // en el radio (pantalla ancha) los dos QR van lado a lado
+            android.widget.LinearLayout fila = new android.widget.LinearLayout(this);
+            fila.setOrientation(android.widget.LinearLayout.HORIZONTAL); fila.setGravity(android.view.Gravity.CENTER);
+            android.widget.LinearLayout col1 = new android.widget.LinearLayout(this);
+            col1.setOrientation(android.widget.LinearLayout.VERTICAL); col1.setGravity(android.view.Gravity.CENTER);
+            ly.removeAllViews(); col1.addView(tv1); col1.addView(iv); col1.addView(tv2); col1.addView(tv3);
+            android.widget.LinearLayout.LayoutParams lc = new android.widget.LinearLayout.LayoutParams(0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            lc.leftMargin = pad; lc.rightMargin = pad;
+            fila.addView(col1, lc); fila.addView(col2, new android.widget.LinearLayout.LayoutParams(lc));
+            ly.addView(fila);
+        } catch (Throwable t) {}
         android.widget.ScrollView sv = new android.widget.ScrollView(this);
         sv.addView(ly);
         new AlertDialog.Builder(this)
@@ -407,6 +1320,7 @@ public class MainActivity extends Activity {
     private String estadoJson() throws Exception {
         org.json.JSONObject o = new org.json.JSONObject();
         o.put("ver", VERSION_RADIO);
+        o.put("celular", modoControl);   // un control remoto no se encuentra a si mismo (ni a otro control)
         Song s = cancionActual();
         o.put("titulo", s != null ? (s.title != null && s.title.length() > 0 ? s.title : nombreDe(s)) : "");
         o.put("artista", s != null && s.artist != null && !s.artist.equals("Desconocido") ? s.artist : "");
@@ -509,6 +1423,11 @@ public class MainActivity extends Activity {
     }
     private ServidorWifi.Control crearControlRemoto() {
         return new ServidorWifi.Control() {
+            public String apiPost(final String ruta, final String cuerpo) {
+                ultimoContactoCel = System.currentTimeMillis();
+                if (ruta.startsWith("/api/sync_put")) return enUi(new java.util.concurrent.Callable<String>() { public String call() throws Exception { return recibirSync(cuerpo); } });
+                return "{\"ok\":false,\"msg\":\"ruta desconocida\"}";
+            }
             public String paginaControl() {
                 if (paginaControlCache == null) {
                     try { new java.io.File(getFilesDir(), "control_personal.html").delete(); } catch (Throwable t) {}   // ya no se usa el control mandado por WiFi
@@ -546,6 +1465,7 @@ public class MainActivity extends Activity {
                 if (ruta.startsWith("/api/caratulas")) return caratulasRemoto(p);     // busca en internet (no en la pantalla)
                 return enUi(new java.util.concurrent.Callable<String>() { public String call() throws Exception {
                     if (ruta.startsWith("/api/estado")) return estadoJson();
+                    if (ruta.startsWith("/api/sync")) return exportarSync();
                     if (ruta.startsWith("/api/cmd")) {
                         String a = p.get("a"); if (a == null) a = "";
                         if (a.equals("toggle")) toggle();
@@ -885,6 +1805,10 @@ public class MainActivity extends Activity {
         }
     }
     public boolean onKeyDown(int keyCode, KeyEvent e) {
+        // conectado al radio: los botones de volumen del celular suben/bajan el RADIO
+        if (modoRadio && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) {
+            radioCmd(keyCode == KeyEvent.KEYCODE_VOLUME_UP ? "/api/cmd?a=volup" : "/api/cmd?a=voldown"); return true;
+        }
         switch (keyCode) {
             case KeyEvent.KEYCODE_MEDIA_NEXT: case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
             case KeyEvent.KEYCODE_MEDIA_PLAY: case KeyEvent.KEYCODE_MEDIA_PAUSE:
@@ -1008,7 +1932,11 @@ public class MainActivity extends Activity {
         instalarConscrypt();  // TLS moderno dentro de la app (para el radio viejo)
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         setContentView(R.layout.activity_main);
+        esCelular = Build.VERSION.SDK_INT >= 23;
+        try { ServidorWifi.apkPropio = new java.io.File(getApplicationInfo().sourceDir); ServidorWifi.nombreApk = "SonidoJFV_" + VERSION_RADIO + ".apk"; } catch (Throwable t) {}
         prefs = getSharedPreferences("sonido", MODE_PRIVATE);
+        // si nunca se escogio: el radio (Android 4.2) es "radio" y el celular es "control"
+        modoControl = "control".equals(prefs.getString("modoApp", esCelular ? "control" : "radio"));
         am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         activo = this;
         mbCn = new ComponentName(getPackageName(), MediaButtonReceiver.class.getName());
@@ -1085,6 +2013,16 @@ public class MainActivity extends Activity {
         findViewById(R.id.filaApariencia).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ abrirSeccionAjustes(R.id.secApariencia, "Apariencia"); }});
         findViewById(R.id.filaReproduccion).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ abrirSeccionAjustes(R.id.secReproduccion, "Reproducción"); mostrarRegistroVolante(); }});
         findViewById(R.id.filaWifi).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ abrirSeccionAjustes(R.id.secWifi, "Celular por WiFi"); }});
+        findViewById(R.id.btnModoRep).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ cambiarModoApp(false); }});
+        findViewById(R.id.btnModoCtl).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ cambiarModoApp(true); }});
+        findViewById(R.id.filaReconectar).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){
+            boolean on = !prefs.getBoolean("reconectarAuto", true); prefs.edit().putBoolean("reconectarAuto", on).apply();
+            try { ((android.widget.CheckBox) findViewById(R.id.chkReconectar)).setChecked(on); } catch (Throwable t) {}
+            Toast.makeText(MainActivity.this, on ? "Se reconecta solo al volver el WiFi" : "Reconectar solo: apagado", Toast.LENGTH_SHORT).show();
+        }});
+        findViewById(R.id.filaVersiones).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ mostrarVersiones(); }});
+        findViewById(R.id.filaDesenlazar).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ desenlazarRadio(); }});
+        findViewById(R.id.filaRadioCel).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ abrirVinculoRadio(); }});
         findViewById(R.id.filaGuia).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ mostrarGuia(); }});
         // GUIA DE INICIO: sale sola solo la primera vez
         if (!prefs.getBoolean("guiaVista", false)) handler.postDelayed(new Runnable(){ public void run(){ mostrarGuia(); } }, 600);
@@ -1093,7 +2031,14 @@ public class MainActivity extends Activity {
         }});
         findViewById(R.id.btnDesvincular).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ carpetaVinculada=null; prefs.edit().remove("carpetaVinc").apply(); pintarAjustes(); escanearMusica(); }});
         findViewById(R.id.btnDescargarArt).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ descargarFaltantes(); }});
-        findViewById(R.id.btnWifi).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ alternarServidorWifi(); }});
+        findViewById(R.id.btnWifi).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ mostrarQrUnico(false); }});
+        findViewById(R.id.btnWifiApp).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ mostrarQrUnico(true); }});
+        ((android.widget.CompoundButton) findViewById(R.id.swWifi)).setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener(){ public void onCheckedChanged(CompoundButton b, boolean c){
+            if (pintandoWifi) return;
+            if (c) { if (!iniciarServidorWifi()) Toast.makeText(MainActivity.this, "No se pudo encender el control", Toast.LENGTH_LONG).show(); }
+            else apagarServidorWifi();
+            pintarEstadoWifi();
+        }});
         findViewById(R.id.btnCancelarExplorar).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ mostrarPane(2); }});
         findViewById(R.id.btnUsarCarpeta).setOnClickListener(new View.OnClickListener(){ public void onClick(View v){ usarCarpeta(); }});
 
@@ -1221,7 +2166,7 @@ public class MainActivity extends Activity {
         }});
         // ENCENDER SOLO: el control del celular arranca al abrir la app (sin entrar a Ajustes)
         handler.postDelayed(new Runnable(){ public void run(){
-            try { if (prefs.getBoolean("wifiAuto", true)) iniciarServidorWifi(); } catch (Throwable e) {}
+            try { if (!modoControl && prefs.getBoolean("wifiAuto", true)) iniciarServidorWifi(); } catch (Throwable e) {}
         }}, 3000);
         handler.postDelayed(vigilaControl, 5000);   // volumen vuelve al 100% si se pierde el celular
         final CheckBox chkVolArranque = (CheckBox) findViewById(R.id.chkVolArranque);
@@ -1318,8 +2263,8 @@ public class MainActivity extends Activity {
 
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
             public void onProgressChanged(SeekBar s, int p, boolean fromUser){ if (fromUser && guia != null) { txtCur.setText(fmt(p)); return; } if(fromUser && mp!=null && prepared) txtCur.setText(fmt(p)); }
-            public void onStartTrackingTouch(SeekBar s){}
-            public void onStopTrackingTouch(SeekBar s){ if (guia != null) { guia.irA(s.getProgress()); return; } if(mp!=null && prepared) { mp.seekTo(s.getProgress()); try { if (analizador != null) analizador.saltoA(s.getProgress()); } catch (Exception e) {} } }
+            public void onStartTrackingTouch(SeekBar s){ arrastrandoSeek = true; }
+            public void onStopTrackingTouch(SeekBar s){ arrastrandoSeek = false; if (guia != null) { guia.irA(s.getProgress()); return; } if (modoRadio) { radioCmd("/api/cmd?a=seek&ms=" + s.getProgress()); return; } if(mp!=null && prepared) { mp.seekTo(s.getProgress()); try { if (analizador != null) analizador.saltoA(s.getProgress()); } catch (Exception e) {} } }
         });
 
         int maxv = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
@@ -1334,6 +2279,8 @@ public class MainActivity extends Activity {
         // al volver de la cámara. Solo se pide cuando el usuario le da play.
 
         cargarEqGuardado();
+        if (esCelular) { try { adaptarCelular(); } catch (Throwable t) {} }
+        try { configurarModoApp(); } catch (Throwable t) {}
         escanearMusica();
         // Reintentos por si la memoria USB monta un segundo después de abrir la app (sobre todo la 1ª vez)
         handler.postDelayed(new Runnable(){ public void run(){ if (optAutoDetectar && totalCanciones() == 0) escanearMusica(); } }, 2500);
@@ -1364,6 +2311,8 @@ public class MainActivity extends Activity {
     private volatile boolean escaneando = false;
     private volatile boolean rescanPendiente = false;
     private void escanearMusica() {
+        if (modoControl) return;                           // control remoto: no tiene musica propia
+        if (modoRadio) { rescanAlSalir = true; return; }   // conectado al radio: la lista es la del radio
         if (escaneando) { rescanPendiente = true; return; }  // ya hay uno; no duplicar
         escaneando = true;
         txtCount.setText("Buscando música…");
@@ -1381,6 +2330,7 @@ public class MainActivity extends Activity {
                     for (Song s : found) { try { prepararBuscable(s); } catch (Throwable e) {} }   // buscador rapido desde el inicio
                     runOnUiThread(new Runnable() {
                         public void run() {
+                            if (modoRadio) { rescanAlSalir = true; return; }
                             videos.clear(); videos.addAll(vidsNuevos); vistosVideo.clear();
                             for (Song v : vidsNuevos) vistosVideo.add(v.path);
                             agruparEnCarpetas(found);
@@ -1447,6 +2397,11 @@ public class MainActivity extends Activity {
         if (carpetaVinculada != null) {
             File f = new File(carpetaVinculada);
             if (f.exists() && f.canRead()) { r.add(f); return r; }
+        }
+        // En el CELULAR no hay USB: se busca en toda la memoria del telefono
+        if (esCelular) {
+            try { File in = Environment.getExternalStorageDirectory(); if (in != null && in.exists()) r.add(in); } catch (Exception e) {}
+            if (!r.isEmpty()) return r;
         }
         // 2) Si no hay vinculada: SOLO unidades USB (nunca la memoria interna, para que sea rapido)
         try {
@@ -1988,6 +2943,7 @@ public class MainActivity extends Activity {
             btnVolver.setText("\u2039 Menú principal");
             if (tab == 0) txtCount.setText(carpetas.isEmpty() ? "No se encontró música (revisa el USB)" : (carpetas.size() + " carpetas"));
             else txtCount.setText(nombresListas.size() + " listas");
+            if (modoRadio) txtCount.setText("RADIO · " + txtCount.getText());
             br.setVisibility(View.GONE); ba.setVisibility(View.GONE);
             tabsRow.setVisibility(View.VISIBLE);
         } else {
@@ -2015,6 +2971,7 @@ public class MainActivity extends Activity {
 
     private void construirNombresListas() {
         nombresListas.clear();
+        if (modoRadio) { nombresListas.addAll(listasRadioNombres); return; }
         nombresListas.add("Favoritas");
         // Primero, el orden que el usuario haya guardado
         try {
@@ -2054,6 +3011,7 @@ public class MainActivity extends Activity {
     }
     private void abrirLista(int pos) {
         if (pos < 0 || pos >= nombresListas.size()) return;
+        if (modoRadio) { abrirListaRadio(nombresListas.get(pos)); return; }
         String n = nombresListas.get(pos);
         ArrayList<Song> arr = new ArrayList<Song>();
         try { org.json.JSONArray a = listas.getJSONArray(n); for (int k = 0; k < a.length(); k++) { Song s = songPorRuta(a.optString(k)); if (s != null) arr.add(s); } } catch (Exception e) {}
@@ -2080,6 +3038,7 @@ public class MainActivity extends Activity {
         b.setTextColor(fav ? accent : 0xFFFFFFFF);
     }
     private void toggleFav() {
+        if (modoRadio) { radioCmd("/api/lista_agregar?n=Favoritas&actual=1"); Toast.makeText(this, "Agregada a Favoritas del radio", Toast.LENGTH_SHORT).show(); return; }
         Song s = cancionActual(); if (s == null) { Toast.makeText(this, "Pon una canción primero", Toast.LENGTH_SHORT).show(); return; }
         try { org.json.JSONArray f = listas.getJSONArray("Favoritas"); int idx = indiceEnArray(f, s.path);
             if (idx >= 0) listas.put("Favoritas", sinIndice(f, idx)); else f.put(s.path);
@@ -2101,6 +3060,7 @@ public class MainActivity extends Activity {
         } catch (Exception e) {}
     }
     private void mostrarMasLista() {
+        if (modoRadio) { masListaRadio(); return; }
         final Song s = cancionActual(); if (s == null) { Toast.makeText(this, "Pon una canción primero", Toast.LENGTH_SHORT).show(); return; }
         construirNombresListas();
         final ArrayList<String> opts = new ArrayList<String>(nombresListas); opts.add("+ Crear nueva lista");
@@ -2178,6 +3138,12 @@ public class MainActivity extends Activity {
     // Reproduce toda la carpeta abierta (en orden o aleatorio)
     private void reproducirCarpeta(boolean aleatorio) {
         if (cancionesCarpeta.isEmpty()) return;
+        if (modoRadio) {
+            int idx = aleatorio ? new java.util.Random().nextInt(cancionesCarpeta.size()) : 0;
+            tocarEnRadio(cancionesCarpeta.get(idx));
+            if (aleatorio) radioCmd("/api/cmd?a=modo&m=1"); else radioCmd("/api/cmd?a=modo&m=0");
+            mostrarLista(false); return;
+        }
         songs.clear();
         songs.addAll(cancionesCarpeta);
         shuffle = aleatorio; modoAleat = aleatorio ? 1 : 0;
@@ -2252,6 +3218,7 @@ public class MainActivity extends Activity {
     }
     // Menu al tocar una cancion desde la BUSQUEDA: 2 opciones (esta carpeta / todo el artista)
     private void menuReproBusqueda(int idx) {
+        if (modoRadio) { if (idx >= 0 && idx < cancionesCarpeta.size()) { tocarEnRadio(cancionesCarpeta.get(idx)); mostrarLista(false); } return; }
         if (idx < 0 || idx >= cancionesCarpeta.size()) return;
         final Song sel = cancionesCarpeta.get(idx);
         final float d = getResources().getDisplayMetrics().density;
@@ -2310,6 +3277,7 @@ public class MainActivity extends Activity {
     }
     private void reproducirDeCarpeta(int idx) {
         if (idx < 0 || idx >= cancionesCarpeta.size()) return;
+        if (modoRadio) { tocarEnRadio(cancionesCarpeta.get(idx)); mostrarLista(false); return; }
         songs.clear();
         songs.addAll(cancionesCarpeta);
         // al tocar una cancion de la carpeta: seguir con la PROXIMA en el orden de la carpeta (no aleatorio)
@@ -2359,6 +3327,7 @@ public class MainActivity extends Activity {
                 if (ipWifi() == null) restaurarVolumen("Se desconectó el celular");
             }
         } catch (Throwable e) {}
+        try { pintarEstadoWifi(); } catch (Throwable e) {}
         handler.postDelayed(this, 5000);
     }};
     private void cambiarVolumen(boolean subir) {
@@ -2433,6 +3402,7 @@ public class MainActivity extends Activity {
     }
 
     private void toggle() {
+        if (modoRadio) { radioCmd("/api/cmd?a=toggle"); return; }
         if (mp == null || !prepared) {
             if (!songs.isEmpty()) { if (posEnOrden < 0) posEnOrden = 0; cargarYReproducir(); }
             return;
@@ -2453,6 +3423,7 @@ public class MainActivity extends Activity {
         handler.postDelayed(cargaDiferida, 180);
     }
     private void siguiente(boolean auto) {
+        if (modoRadio) { if (!auto) radioCmd("/api/cmd?a=next"); return; }
         if (order.isEmpty()) return;
         if (repeat == 1 && auto) { if (mp != null) { mp.seekTo(0); mp.start(); } return; }   // Repite la misma
         if (posEnOrden < order.size() - 1) posEnOrden++;
@@ -2464,6 +3435,7 @@ public class MainActivity extends Activity {
     // historial de lo que de verdad sono: "anterior" vuelve a ESA cancion (aunque este en aleatorio)
     private final ArrayList<Song> historial = new ArrayList<Song>();
     private void anterior() {
+        if (modoRadio) { radioCmd("/api/cmd?a=prev"); return; }
         if (order.isEmpty()) return;
         // 1er toque: si la cancion ya va avanzada (mas de 3 s), vuelve al principio de la misma
         try { if (!cargaPendiente && mp != null && prepared && mp.getCurrentPosition() > 3000) { mp.seekTo(0); try { if (analizador != null) analizador.saltoA(0); } catch (Throwable e) {} return; } } catch (Throwable e) {}
@@ -5143,7 +6115,8 @@ public class MainActivity extends Activity {
                     synchronized (portadas) { bmp = portadas.get("c:" + c.name); }
                 } else {
                     String n = nombresListas.get(i); int cnt = 0;
-                    try { cnt = listas.getJSONArray(n).length(); } catch (Exception e) {}
+                    if (modoRadio) { Integer tt = listasRadioTotal.get(n); cnt = tt != null ? tt : 0; }
+                    else try { cnt = listas.getJSONArray(n).length(); } catch (Exception e) {}
                     nm.setText((n.equals("Favoritas") ? "★ " : "") + n); ct.setText(cnt + " canciones");
                     synchronized (portadas) { bmp = portadas.get("l:" + n); }
                 }
@@ -5218,6 +6191,7 @@ public class MainActivity extends Activity {
     private boolean videoEstabaReproduciendo = false;
     protected void onPause() {
         super.onPause();
+        sondeoGen++;   // deja de preguntarle al radio mientras la app no se ve
         // Si hay un video reproduciéndose (ej. al poner reversa), guardar dónde va y pausarlo (para no reiniciarlo)
         try {
             View pv = findViewById(R.id.paneVideo);
@@ -5231,6 +6205,10 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         activo = this;
+        if (modoControl) {   // al volver a la app: reconectar con el radio solo
+            if (modoRadio && radioEnLinea) iniciarSondeoRadio();
+            else { ultimoIntentoRadio = 0; handler.postDelayed(new Runnable(){ public void run(){ intentarConectarRadio(); } }, 600); }
+        }
         // Registrar teclas del volante SIN pedir prioridad de audio (para no quitar el mute al volver de la cámara)
         try { if (mbCn != null) am.registerMediaButtonEventReceiver(mbCn); } catch (Exception e) {}
         // Reanudar el video donde iba (al quitar la reversa), sin reiniciarlo
